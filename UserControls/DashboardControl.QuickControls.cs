@@ -1,7 +1,10 @@
 ﻿
 using System;
+using System.ComponentModel;
 using System.Data;
 using System.Drawing;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Data.SqlClient;
 using WinFormsApp2.classes;
@@ -44,6 +47,69 @@ namespace Smarthome_.net9
 
             lblmore.Click += (s, e) =>
                 OpenQuickDevicesPage();
+
+            SubscribeQuickControlsNetworking();
+        }
+
+        private bool quickControlsNetworkSubscribed;
+
+        private void SubscribeQuickControlsNetworking()
+        {
+            if (quickControlsNetworkSubscribed || LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+                return;
+
+            SecurityNetworkingService.Instance.Initialize();
+            SecurityNetworkingService.Instance.DeviceUpdateReceived += OnHomeNetworkDeviceUpdateReceived;
+            SecurityNetworkingService.Instance.SecurityAlertReceived += OnHomeNetworkSecurityAlertReceived;
+            Disposed += OnQuickControlsDisposed;
+            quickControlsNetworkSubscribed = true;
+        }
+
+        private void OnQuickControlsDisposed(object? sender, EventArgs e)
+        {
+            Disposed -= OnQuickControlsDisposed;
+            if (!quickControlsNetworkSubscribed)
+                return;
+
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnHomeNetworkDeviceUpdateReceived;
+            SecurityNetworkingService.Instance.SecurityAlertReceived -= OnHomeNetworkSecurityAlertReceived;
+            quickControlsNetworkSubscribed = false;
+        }
+
+        private void OnHomeNetworkDeviceUpdateReceived(DeviceUpdatePayload update)
+        {
+            if (IsDisposed || Disposing || !UserSession.IsLoggedIn)
+                return;
+
+            SafeDashboardBeginInvoke(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(update.Message))
+                    AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Network update: {update.Message}");
+
+                _ = RefreshHomeDevicesAfterNetworkUpdateAsync();
+            });
+        }
+
+        private void OnHomeNetworkSecurityAlertReceived(SecurityAlertPayload alert)
+        {
+            if (IsDisposed || Disposing || !UserSession.IsLoggedIn)
+                return;
+
+            SafeDashboardBeginInvoke(() =>
+            {
+                AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Security alert: {alert.Title}");
+                _ = LoadSecurityStatusAsync(silentOnError: true, CancellationToken.None);
+            });
+        }
+
+        private async Task RefreshHomeDevicesAfterNetworkUpdateAsync()
+        {
+            if (IsDisposed || Disposing || !UserSession.IsLoggedIn)
+                return;
+
+            await LoadDeviceOverviewAsync(silentOnError: true, CancellationToken.None);
+            if (!IsDisposed && !Disposing)
+                UpdateSyncStatsBanner();
         }
 
         private bool lightingChangePending;
@@ -77,6 +143,11 @@ namespace Smarthome_.net9
                 {
                     UpdateSyncStatsBanner();
                     AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Quick control toggled lighting ({result.Changed} updated).");
+                }
+
+                if (result.Changed > 0 && SecurityNetworkingService.Instance.IsConnected)
+                {
+                    _ = PublishQuickDeviceUpdatesAsync(userId, lightingOnly: true, deviceType: null, alternativeType: null);
                 }
             }
             catch (Exception ex) when (ex is SqlException or InvalidOperationException)
@@ -164,6 +235,11 @@ namespace Smarthome_.net9
                     UpdateSyncStatsBanner();
                     AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Quick control toggled {deviceType} ({rows} updated).");
                 }
+
+                if (SecurityNetworkingService.Instance.IsConnected)
+                {
+                    _ = PublishQuickDeviceUpdatesAsync(userId, lightingOnly: false, deviceType, alternativeType);
+                }
             }
             catch (Exception ex)
             {
@@ -230,6 +306,86 @@ namespace Smarthome_.net9
             bool isOn)
         {
             SetLabel(label, isOn ? "On" : "Off", isOn ? Color.LimeGreen : Color.LightGray);
+        }
+
+        private async Task PublishQuickDeviceUpdatesAsync(
+            int userId,
+            bool lightingOnly,
+            string? deviceType,
+            string? alternativeType)
+        {
+            if (userId <= 0 || !SecurityNetworkingService.Instance.IsConnected)
+                return;
+
+            try
+            {
+                string sql = lightingOnly
+                    ? $"""
+                        SELECT D.DeviceID, D.RoomID, D.DeviceName, D.IsOn, D.IsOnline, R.RoomName
+                        FROM dbo.Devices D
+                        INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE R.UserID = @UserID
+                          AND D.IsOnline = 1
+                          AND {LightingRepository.TypeSql} IN {LightingRepository.LightTypes};
+                        """
+                    : """
+                        SELECT D.DeviceID, D.RoomID, D.DeviceName, D.IsOn, D.IsOnline, R.RoomName
+                        FROM dbo.Devices D
+                        INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE R.UserID = @UserID
+                          AND D.IsOnline = 1
+                          AND D.DeviceType IN (@DeviceType, @AlternativeType);
+                        """;
+
+                SqlParameter[] parameters = lightingOnly
+                    ? [new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }]
+                    : [
+                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
+                        new SqlParameter("@DeviceType", SqlDbType.NVarChar, 50) { Value = deviceType ?? string.Empty },
+                        new SqlParameter("@AlternativeType", SqlDbType.NVarChar, 50) { Value = alternativeType ?? string.Empty }
+                    ];
+
+                using DataTable updatedDevices = await DatabaseHelper
+                    .ExecuteQueryAsync(sql, CancellationToken.None, parameters)
+                    .ConfigureAwait(false);
+
+                int sentCount = 0;
+                foreach (DataRow row in updatedDevices.Rows)
+                {
+                    if (!SecurityNetworkingService.Instance.IsConnected || UserSession.UserID != userId)
+                        break;
+
+                    int deviceId = Convert.ToInt32(row["DeviceID"]);
+                    int roomId = Convert.ToInt32(row["RoomID"]);
+                    string name = Convert.ToString(row["DeviceName"]) ?? $"Device #{deviceId}";
+                    bool isOn = Convert.ToBoolean(row["IsOn"]);
+                    bool isOnline = Convert.ToBoolean(row["IsOnline"]);
+                    string roomName = Convert.ToString(row["RoomName"]) ?? string.Empty;
+                    string roomPart = string.IsNullOrWhiteSpace(roomName) ? string.Empty : $" in {roomName}";
+
+                    NetworkSendResult sendResult = await SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
+                        deviceId,
+                        roomId,
+                        name,
+                        isOn,
+                        isOnline,
+                        action: isOn ? "TURN_ON" : "TURN_OFF",
+                        message: $"{name}{roomPart} was turned {(isOn ? "ON" : "OFF")}.").ConfigureAwait(false);
+
+                    if (sendResult.Sent)
+                        sentCount++;
+                }
+
+                if (sentCount > 0 && !IsDisposed && !Disposing && UserSession.UserID == userId)
+                {
+                    SafeDashboardBeginInvoke(() =>
+                        AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Sent {sentCount} quick-control DEVICE_UPDATE(s) to server."));
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Quick controls network sync failed: {ex.Message}");
+            }
         }
 
         private void OpenQuickDevicesPage()

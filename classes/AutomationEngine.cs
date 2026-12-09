@@ -300,52 +300,173 @@ namespace WinFormsApp2.classes
             if (waitForWorkers)
             {
                 bool allExited = WaitForWorkersToExit(threadsToWait, tasksToWait, waitTimeout);
-                if (allExited)
-                {
-                    SafeDisposeCts(masterCtsToCancel);
-                }
+                int unfinishedHandles = CountUnfinishedWorkers(threadsToWait, tasksToWait);
+                int remainingWorkers;
+                bool allStoppedCleanly;
 
                 lock (stateLock)
                 {
+                    remainingWorkers = Math.Max(unfinishedHandles, activeWorkerCount);
+                    allStoppedCleanly = allExited && remainingWorkers == 0;
+
                     if (!isEngineRunning)
                     {
-                        activeRoutineName = "Stopped";
+                        activeRoutineName = allStoppedCleanly
+                            ? "Stopped"
+                            : $"Stopping ({remainingWorkers} worker(s) finishing)...";
                         stateVersion++;
+                    }
+                }
+
+                if (allStoppedCleanly)
+                {
+                    SafeDisposeCts(masterCtsToCancel);
+
+                    if (hadWork)
+                    {
+                        RecordActivity("Engine", "All active automation workers stopped safely.");
+                        RaiseStatusChanged("Worker Stopped");
+                    }
+                }
+                else
+                {
+                    if (hadWork)
+                    {
+                        RecordActivity(
+                            "Engine",
+                            $"Stop requested — cancellation signaled, but {remainingWorkers} worker(s) are still finishing in background.");
+                        RaiseStatusChanged($"Stop requested — {remainingWorkers} worker(s) still finishing");
+                    }
+
+                    // Keep masterCts alive until lingering workers exit, then clean up and announce completion.
+                    Task cleanupTask = Task.Run(() =>
+                        CompleteLingeringStopCleanup(threadsToWait, tasksToWait, masterCtsToCancel, TimeSpan.FromSeconds(15)));
+
+                    lock (lifecycleLock)
+                    {
+                        pendingStopCleanupTask = cleanupTask;
                     }
                 }
             }
             else
             {
-                // Never dispose masterCtsToCancel while any worker thread is still alive; wait and clean up asynchronously.
-                Task cleanupTask = Task.Run(() =>
-                {
-                    bool allExited = WaitForWorkersToExit(threadsToWait, tasksToWait, waitTimeout);
-                    if (allExited)
-                    {
-                        SafeDisposeCts(masterCtsToCancel);
-                    }
-                });
-
-                lock (lifecycleLock)
-                {
-                    pendingStopCleanupTask = cleanupTask;
-                }
+                int unfinishedHandles = CountUnfinishedWorkers(threadsToWait, tasksToWait);
+                int remainingWorkers;
 
                 lock (stateLock)
                 {
+                    remainingWorkers = Math.Max(unfinishedHandles, activeWorkerCount);
                     if (!isEngineRunning)
+                    {
+                        activeRoutineName = remainingWorkers == 0
+                            ? "Stopped"
+                            : $"Stopping ({remainingWorkers} worker(s) finishing)...";
+                        stateVersion++;
+                    }
+                }
+
+                if (remainingWorkers == 0)
+                {
+                    SafeDisposeCts(masterCtsToCancel);
+
+                    if (hadWork)
+                    {
+                        RecordActivity("Engine", "All active automation workers stopped safely.");
+                        RaiseStatusChanged("Worker Stopped");
+                    }
+                }
+                else
+                {
+                    if (hadWork)
+                    {
+                        RecordActivity(
+                            "Engine",
+                            $"Stop requested — cancellation signaled to {remainingWorkers} active worker(s); waiting for graceful exit...");
+                        RaiseStatusChanged($"Stop requested — {remainingWorkers} worker(s) still finishing");
+                    }
+
+                    // Never dispose masterCtsToCancel while any worker thread is still alive; wait and clean up asynchronously.
+                    Task cleanupTask = Task.Run(() =>
+                        CompleteLingeringStopCleanup(threadsToWait, tasksToWait, masterCtsToCancel, waitTimeout));
+
+                    lock (lifecycleLock)
+                    {
+                        pendingStopCleanupTask = cleanupTask;
+                    }
+                }
+            }
+        }
+
+        private void CompleteLingeringStopCleanup(
+            Thread[] threadsToWait,
+            Task[] tasksToWait,
+            CancellationTokenSource? masterCtsToCancel,
+            TimeSpan waitTimeout)
+        {
+            bool allExited = WaitForWorkersToExit(threadsToWait, tasksToWait, waitTimeout);
+            int unfinishedHandles = CountUnfinishedWorkers(threadsToWait, tasksToWait);
+            int remainingWorkers;
+            bool shouldNotifyStopped = false;
+            bool shouldNotifyStillStopping = false;
+
+            lock (stateLock)
+            {
+                remainingWorkers = Math.Max(unfinishedHandles, activeWorkerCount);
+                if (!isEngineRunning)
+                {
+                    if (allExited && remainingWorkers == 0)
                     {
                         activeRoutineName = "Stopped";
                         stateVersion++;
+                        shouldNotifyStopped = true;
+                    }
+                    else
+                    {
+                        activeRoutineName = $"Stopping ({Math.Max(1, remainingWorkers)} worker(s) finishing)...";
+                        stateVersion++;
+                        shouldNotifyStillStopping = true;
                     }
                 }
             }
 
-            if (hadWork)
+            if (allExited && remainingWorkers == 0)
             {
-                RecordActivity("Engine", "All active automation workers stopped safely.");
-                RaiseStatusChanged("Worker Stopped");
+                SafeDisposeCts(masterCtsToCancel);
+
+                if (shouldNotifyStopped && !isDisposed)
+                {
+                    RecordActivity("Engine", "All remaining automation workers finished stopping safely.");
+                    RaiseStatusChanged("Worker Stopped");
+                }
             }
+            else if (shouldNotifyStillStopping && !isDisposed)
+            {
+                int count = Math.Max(1, remainingWorkers);
+                RecordActivity(
+                    "Engine",
+                    $"Stop wait timed out — {count} worker(s) are still shutting down in background.");
+                RaiseStatusChanged($"Stop requested — {count} worker(s) still finishing");
+            }
+        }
+
+        private static int CountUnfinishedWorkers(Thread[] threads, Task[] tasks)
+        {
+            int currentThreadId = Thread.CurrentThread.ManagedThreadId;
+            int remaining = 0;
+
+            foreach (Thread thread in threads)
+            {
+                if (thread.IsAlive && thread.ManagedThreadId != currentThreadId)
+                    remaining++;
+            }
+
+            foreach (Task task in tasks)
+            {
+                if (!task.IsCompleted)
+                    remaining++;
+            }
+
+            return remaining;
         }
 
         private static bool WaitForWorkersToExit(Thread[] threads, Task[] tasks, TimeSpan timeout)
@@ -751,11 +872,9 @@ namespace WinFormsApp2.classes
                     }
                     finally
                     {
-                        bool runningNow = IsRunning;
-                        SetActiveRoutine(runningNow ? "Monitoring Schedules" : "Stopped");
-                        if (!isDisposed)
+                        if (IsRunning)
                         {
-                            RaiseStatusChanged(runningNow ? $"Monitoring (Thread #{GetSnapshot().WorkerThreadId})" : "Worker Stopped");
+                            SetActiveRoutine("Monitoring Schedules");
                         }
                     }
                 }, cancellationToken).ConfigureAwait(false);
@@ -763,6 +882,10 @@ namespace WinFormsApp2.classes
             finally
             {
                 Task? self = selfAccessor();
+                bool runningNow;
+                int remainingActive;
+                int mainThreadId;
+
                 lock (lifecycleLock)
                 {
                     if (self != null)
@@ -771,11 +894,38 @@ namespace WinFormsApp2.classes
                     lock (stateLock)
                     {
                         activeWorkerCount = Math.Max(0, activeWorkerCount - 1);
+                        runningNow = isEngineRunning;
+                        remainingActive = activeWorkerCount;
+                        mainThreadId = workerThreadId;
+
+                        if (!isEngineRunning)
+                        {
+                            activeRoutineName = remainingActive == 0
+                                ? "Stopped"
+                                : $"Stopping ({remainingActive} worker(s) finishing)...";
+                        }
+
                         stateVersion++;
                     }
                 }
 
                 SafeDisposeCts(linkedCts);
+
+                if (!isDisposed)
+                {
+                    if (runningNow)
+                    {
+                        RaiseStatusChanged($"Monitoring (Thread #{mainThreadId})");
+                    }
+                    else if (remainingActive > 0)
+                    {
+                        RaiseStatusChanged($"Stop requested — {remainingActive} worker(s) still finishing");
+                    }
+                    else
+                    {
+                        RaiseStatusChanged("Worker Stopped");
+                    }
+                }
             }
         }
 
@@ -875,6 +1025,9 @@ namespace WinFormsApp2.classes
             }
             finally
             {
+                bool becameFullyStopped = false;
+                int remainingAfterExit = 0;
+
                 lock (lifecycleLock)
                 {
                     activeWorkerThreads.Remove(Thread.CurrentThread);
@@ -884,13 +1037,39 @@ namespace WinFormsApp2.classes
                         if (workerThreadId == threadId)
                         {
                             isEngineRunning = false;
-                            activeRoutineName = "Stopped";
-                            stateVersion++;
                         }
+
+                        remainingAfterExit = activeWorkerCount;
+                        if (!isEngineRunning)
+                        {
+                            if (activeWorkerCount == 0)
+                            {
+                                activeRoutineName = "Stopped";
+                                becameFullyStopped = true;
+                            }
+                            else
+                            {
+                                activeRoutineName = $"Stopping ({activeWorkerCount} worker(s) finishing)...";
+                            }
+                        }
+
+                        stateVersion++;
                     }
                 }
 
                 SafeDisposeCts(loopCts);
+
+                if (!isDisposed)
+                {
+                    if (becameFullyStopped)
+                    {
+                        RaiseStatusChanged("Worker Stopped");
+                    }
+                    else if (remainingAfterExit > 0 && !IsRunning)
+                    {
+                        RaiseStatusChanged($"Stop requested — {remainingAfterExit} worker(s) still finishing");
+                    }
+                }
             }
         }
 

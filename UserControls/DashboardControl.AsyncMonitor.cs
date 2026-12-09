@@ -266,7 +266,9 @@ namespace Smarthome_.net9
                 workerText = snap.IsRunning
                     ? $"Thread #{snap.WorkerThreadId}"
                     : snap.ActiveWorkerCount > 0
-                        ? $"Active ({snap.ActiveWorkerCount})"
+                        ? (snap.ActiveRoutineName.StartsWith("Stopping", StringComparison.OrdinalIgnoreCase)
+                            ? $"Stopping ({snap.ActiveWorkerCount})"
+                            : $"Active ({snap.ActiveWorkerCount})")
                         : "Stopped";
             }
 

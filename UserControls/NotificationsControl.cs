@@ -1,5 +1,6 @@
 ﻿
 using System;
+using System.ComponentModel;
 using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -22,6 +23,8 @@ namespace WinFormsApp2.UserControls
         private readonly Color purpleColor =
             Color.FromArgb(112, 72, 220);
 
+        private readonly ToolTip networkToolTip = new();
+
         public NotificationsControl()
         {
             InitializeComponent();
@@ -30,7 +33,82 @@ namespace WinFormsApp2.UserControls
 
             InitializeNotificationsUI();
 
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+                return;
+
+            SubscribeToLiveNotifications();
+
+            UpdateNetworkStatusSubtitle();
+
             RefreshNotifications();
+        }
+
+        private void SubscribeToLiveNotifications()
+        {
+            SecurityNetworkingService.Instance.Initialize();
+            SecurityNetworkingService.Instance.NetworkNotificationReceived += OnNetworkNotificationReceived;
+            SecurityNetworkingService.Instance.ConnectionStatusChanged += OnNetworkConnectionStatusChanged;
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
+            NotificationService.NotificationCreated += OnLocalNotificationCreated;
+            Disposed += OnNotificationsControlDisposed;
+        }
+
+        private void OnNotificationsControlDisposed(object? sender, EventArgs e)
+        {
+            Disposed -= OnNotificationsControlDisposed;
+            SecurityNetworkingService.Instance.NetworkNotificationReceived -= OnNetworkNotificationReceived;
+            SecurityNetworkingService.Instance.ConnectionStatusChanged -= OnNetworkConnectionStatusChanged;
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
+            NotificationService.NotificationCreated -= OnLocalNotificationCreated;
+            networkToolTip.Dispose();
+        }
+
+        private void OnNetworkNotificationReceived(NetworkNotificationEntry entry)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                UpdateNetworkStatusSubtitle();
+                RefreshNotifications(silentOnError: true);
+            });
+        }
+
+        private void OnLocalNotificationCreated(int userId, string title, string message, string type)
+        {
+            if (userId > 0 && userId == UserSession.UserID)
+            {
+                UiThreadHelper.RunSafe(this, () => RefreshNotifications(silentOnError: true));
+            }
+        }
+
+        private void OnNetworkConnectionStatusChanged(bool isConnected, string statusText)
+        {
+            UiThreadHelper.RunSafe(this, UpdateNetworkStatusSubtitle);
+        }
+
+        private void OnNetworkConnectionErrorOccurred(NetworkErrorInfo error)
+        {
+            UiThreadHelper.RunSafe(this, UpdateNetworkStatusSubtitle);
+        }
+
+        private void UpdateNetworkStatusSubtitle()
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            bool connected = SecurityNetworkingService.Instance.IsConnected;
+            string? lastError = SecurityNetworkingService.Instance.LastConnectionError;
+
+            lblSubtitle.Text = connected
+                ? "Manage your smart home alerts and updates · Live sync connected"
+                : "Manage your smart home alerts and updates · Server offline";
+
+            string tip = connected
+                ? "Connected to Smart Home Server for live broadcasts and security alerts."
+                : string.IsNullOrWhiteSpace(lastError)
+                    ? "Server disconnected. Stored notifications from the database are still available."
+                    : $"Server offline · {lastError}";
+
+            networkToolTip.SetToolTip(lblSubtitle, tip);
         }
 
         // ==============================
@@ -63,7 +141,7 @@ namespace WinFormsApp2.UserControls
         // Load Notifications
         // ==============================
 
-        private void RefreshNotifications()
+        private void RefreshNotifications(bool silentOnError = false)
         {
             flpNotifications.SuspendLayout();
 
@@ -71,52 +149,64 @@ namespace WinFormsApp2.UserControls
             {
                 ClearNotificationCards();
 
-                if (!UserSession.IsLoggedIn)
-                    return;
-
-                string query = @"
-                    SELECT
-                        NotificationID,
-                        Title,
-                        Message,
-                        NotificationType,
-                        IsRead,
-                        CreatedAt
-                    FROM dbo.Notifications
-                    WHERE UserID = @UserID
-                    ORDER BY
-                        CreatedAt DESC,
-                        NotificationID DESC";
-
-                using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
-                        query,
-                        new SqlParameter(
-                            "@UserID",
-                            UserSession.UserID
-                        )
-                    );
-
                 int unreadCount = 0;
                 int displayedCount = 0;
 
-                foreach (DataRow row in dt.Rows)
+                // Show any live network notifications that could not be persisted to SQL (e.g., DB offline)
+                IReadOnlyList<NetworkNotificationEntry> liveUnsaved =
+                    SecurityNetworkingService.Instance.GetRecentUnsavedNotifications();
+
+                foreach (NetworkNotificationEntry liveItem in liveUnsaved)
                 {
-                    bool isRead =
-                        Convert.ToBoolean(row["IsRead"]);
-
-                    if (!isRead)
-                        unreadCount++;
-
-                    if (showUnreadOnly && isRead)
-                        continue;
-
-                    Panel card =
-                        CreateNotificationCard(row);
-
-                    flpNotifications.Controls.Add(card);
-
+                    unreadCount++;
+                    Panel liveCard = CreateLiveNotificationCard(liveItem);
+                    flpNotifications.Controls.Add(liveCard);
                     displayedCount++;
+                }
+
+                if (UserSession.IsLoggedIn)
+                {
+                    string query = @"
+                        SELECT
+                            NotificationID,
+                            Title,
+                            Message,
+                            NotificationType,
+                            IsRead,
+                            CreatedAt
+                        FROM dbo.Notifications
+                        WHERE UserID = @UserID
+                        ORDER BY
+                            CreatedAt DESC,
+                            NotificationID DESC";
+
+                    using DataTable dt =
+                        DatabaseHelper.ExecuteQuery(
+                            query,
+                            new SqlParameter(
+                                "@UserID",
+                                UserSession.UserID
+                            )
+                        );
+
+                    foreach (DataRow row in dt.Rows)
+                    {
+                        bool isRead =
+                            Convert.ToBoolean(row["IsRead"]);
+
+                        if (!isRead)
+                            unreadCount++;
+
+                        if (showUnreadOnly && isRead)
+                            continue;
+
+                        Panel card =
+                            CreateNotificationCard(row);
+
+                        flpNotifications.Controls.Add(card);
+
+                        displayedCount++;
+                    }
                 }
 
                 btnUnread.Text =
@@ -142,18 +232,108 @@ namespace WinFormsApp2.UserControls
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    "Unable to load notifications.\n"
-                    + ex.Message,
-                    "Notifications Error",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
+                System.Diagnostics.Debug.WriteLine("Notifications load error: " + ex.Message);
+
+                if (flpNotifications.Controls.Count == 0)
+                {
+                    ShowEmptyMessage();
+                }
+
+                ResizeNotificationCards();
+
+                if (!silentOnError)
+                {
+                    MessageBox.Show(
+                        "Unable to load notifications.\n"
+                        + ex.Message,
+                        "Notifications Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
             }
             finally
             {
                 flpNotifications.ResumeLayout();
             }
+        }
+
+        private Panel CreateLiveNotificationCard(NetworkNotificationEntry entry)
+        {
+            Panel card = new Panel
+            {
+                Width = GetCardWidth(),
+                Height = 110,
+                BackColor = unreadColor,
+                Margin = new Padding(5, 5, 5, 12),
+                Cursor = Cursors.Hand
+            };
+
+            Panel indicator = new Panel
+            {
+                Size = new Size(5, 76),
+                Location = new Point(10, 17),
+                BackColor = GetNotificationColor(entry.NotificationType)
+            };
+            card.Controls.Add(indicator);
+
+            Label lblCardTitle = new Label
+            {
+                Text = entry.Title,
+                Font = new Font("Segoe UI", 12, FontStyle.Bold),
+                ForeColor = Color.White,
+                Location = new Point(28, 12),
+                Size = new Size(Math.Max(1, card.Width - 55), 26),
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+
+            Label lblCardMessage = new Label
+            {
+                Text = entry.Message,
+                Font = new Font("Segoe UI", 10),
+                ForeColor = Color.Gainsboro,
+                Location = new Point(28, 40),
+                Size = new Size(Math.Max(1, card.Width - 55), 38),
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+
+            Label lblCardTime = new Label
+            {
+                Text = $"{entry.NotificationType} (Live)  •  " +
+                    entry.Timestamp.ToString("dd MMM yyyy, hh:mm tt"),
+                Font = new Font("Segoe UI", 9),
+                ForeColor = Color.Silver,
+                Location = new Point(28, 82),
+                Size = new Size(Math.Max(1, card.Width - 55), 22),
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+
+            Label unreadDot = new Label
+            {
+                Text = "●",
+                Font = new Font("Segoe UI", 12),
+                ForeColor = Color.MediumPurple,
+                Size = new Size(22, 25),
+                Location = new Point(card.Width - 28, 10),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+
+            card.Controls.Add(lblCardTitle);
+            card.Controls.Add(lblCardMessage);
+            card.Controls.Add(lblCardTime);
+            card.Controls.Add(unreadDot);
+
+            ApplyRoundedNotificationCard(card);
+            card.Resize += (_, _) => ApplyRoundedNotificationCard(card);
+
+            return card;
         }
 
         // ==============================
@@ -442,6 +622,7 @@ namespace WinFormsApp2.UserControls
                     return Color.OrangeRed;
 
                 case "device":
+                case "lighting":
                     return Color.MediumPurple;
 
                 case "energy":
@@ -493,6 +674,7 @@ namespace WinFormsApp2.UserControls
                 );
 
                 RefreshNotifications();
+                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
             }
             catch (Exception ex)
             {
@@ -511,8 +693,13 @@ namespace WinFormsApp2.UserControls
             object sender,
             EventArgs e)
         {
+            SecurityNetworkingService.Instance.ClearUnsavedNotifications();
+
             if (!UserSession.IsLoggedIn)
+            {
+                RefreshNotifications(silentOnError: true);
                 return;
+            }
 
             try
             {
@@ -534,6 +721,7 @@ namespace WinFormsApp2.UserControls
                 showUnreadOnly = false;
 
                 RefreshNotifications();
+                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
             }
             catch (Exception ex)
             {

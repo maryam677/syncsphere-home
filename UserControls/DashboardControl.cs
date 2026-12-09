@@ -620,20 +620,26 @@ namespace Smarthome_.net9
                 }
                 else
                 {
-                    string deviceName = Convert.ToString(
-                        await DatabaseHelper.ExecuteScalarAsync(
+                    string deviceName = "Device";
+                    int? deviceRoomId = null;
 
-                            @"SELECT D.DeviceName
-              FROM dbo.Devices D
-              INNER JOIN dbo.Rooms R
-                  ON D.RoomID = R.RoomID
-              WHERE D.DeviceID = @DeviceID
-                AND R.UserID = @UserID",
-                            CancellationToken.None,
-                            new SqlParameter("@DeviceID", deviceID),
-                            new SqlParameter("@UserID", userId)
-                        )
-                    ) ?? "Device";
+                    using (DataTable deviceMeta = await DatabaseHelper.ExecuteQueryAsync(
+                        @"SELECT D.DeviceName, D.RoomID
+                          FROM dbo.Devices D
+                          INNER JOIN dbo.Rooms R
+                              ON D.RoomID = R.RoomID
+                          WHERE D.DeviceID = @DeviceID
+                            AND R.UserID = @UserID",
+                        CancellationToken.None,
+                        new SqlParameter("@DeviceID", SqlDbType.Int) { Value = deviceID },
+                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }))
+                    {
+                        if (deviceMeta.Rows.Count > 0)
+                        {
+                            deviceName = Convert.ToString(deviceMeta.Rows[0]["DeviceName"]) ?? "Device";
+                            deviceRoomId = Convert.ToInt32(deviceMeta.Rows[0]["RoomID"]);
+                        }
+                    }
 
                     await Task.Run(() =>
                         NotificationService.CreateNotification(
@@ -641,6 +647,18 @@ namespace Smarthome_.net9
                             newStatus ? "Device Turned On" : "Device Turned Off",
                             $"{deviceName} was turned " + (newStatus ? "ON." : "OFF."),
                             "Device"));
+
+                    if (SecurityNetworkingService.Instance.IsConnected)
+                    {
+                        _ = SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
+                            deviceID,
+                            deviceRoomId,
+                            deviceName,
+                            newStatus,
+                            isOnline: true,
+                            action: newStatus ? "TURN_ON" : "TURN_OFF",
+                            message: $"{deviceName} was turned {(newStatus ? "ON" : "OFF")}.");
+                    }
 
                     SafeDashboardBeginInvoke(() =>
                         AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] {deviceName} turned {(newStatus ? "ON" : "OFF")}."));

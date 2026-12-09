@@ -355,16 +355,23 @@ namespace WinFormsApp2
 
             if (lblWorkerThreadStatus != null && !lblWorkerThreadStatus.IsDisposed)
             {
+                bool isStopping = !snapshot.IsRunning && snapshot.ActiveWorkerCount > 0 &&
+                    (snapshot.ActiveRoutineName.StartsWith("Stopping", StringComparison.OrdinalIgnoreCase) ||
+                     statusMessage.StartsWith("Stop", StringComparison.OrdinalIgnoreCase));
+
                 string statePrefix = snapshot.IsRunning
                     ? $"Running (Thread #{snapshot.WorkerThreadId})"
                     : snapshot.ActiveWorkerCount > 0
-                        ? $"Active Workers ({snapshot.ActiveWorkerCount})"
+                        ? (isStopping
+                            ? $"Stopping ({snapshot.ActiveWorkerCount} worker(s) active)"
+                            : $"Active Workers ({snapshot.ActiveWorkerCount})")
                         : "Stopped";
+
                 lblWorkerThreadStatus.Text = $"Worker Thread: {statePrefix} — {statusMessage}";
                 lblWorkerThreadStatus.ForeColor = snapshot.IsRunning
                     ? Color.LimeGreen
                     : snapshot.ActiveWorkerCount > 0
-                        ? Color.FromArgb(56, 217, 245)
+                        ? (isStopping ? Color.Gold : Color.FromArgb(56, 217, 245))
                         : Color.Orange;
             }
 
@@ -448,9 +455,12 @@ namespace WinFormsApp2
                 if (!IsDisposed && !Disposing && connectedEngine != null)
                 {
                     AutomationEngineSnapshot snap = connectedEngine.GetSnapshot();
-                    ApplyEngineSnapshot(snap, snap.IsRunning
+                    string finalStatus = snap.IsRunning
                         ? $"Running on Worker Thread #{snap.WorkerThreadId}"
-                        : "Stopped by user");
+                        : snap.ActiveWorkerCount > 0
+                            ? $"Stop requested — {snap.ActiveWorkerCount} worker(s) still finishing in background"
+                            : "Stopped by user";
+                    ApplyEngineSnapshot(snap, finalStatus);
                 }
             }
         }
@@ -617,9 +627,12 @@ namespace WinFormsApp2
                     if (connectedEngine != null)
                     {
                         var snap = connectedEngine.GetSnapshot();
-                        ApplyEngineSnapshot(snap, snap.IsRunning
+                        string statusText = snap.IsRunning
                             ? $"Running on Worker Thread #{snap.WorkerThreadId}"
-                            : "Worker Stopped");
+                            : snap.ActiveWorkerCount > 0
+                                ? $"Stop requested — {snap.ActiveWorkerCount} worker(s) still finishing..."
+                                : "Worker Stopped";
+                        ApplyEngineSnapshot(snap, statusText);
                     }
                 }
             }

@@ -14,6 +14,16 @@ internal sealed record RoomDeletePreview(int UserId, int RoomId, string Name, st
 
 internal enum RoomDeleteResult { Deleted, Unavailable, Changed, SharedDependency }
 
+internal sealed record RemoteDeviceUpdateResult(
+    int DeviceId,
+    int RoomId,
+    string RoomName,
+    string DeviceName,
+    string DeviceType,
+    bool IsOn,
+    bool IsOnline,
+    bool Changed);
+
 internal static class RoomRepository
 {
     internal static List<RoomSummary> LoadRooms()
@@ -87,6 +97,124 @@ internal static class RoomRepository
         if (UserSession.UserID != userId)
             throw new InvalidOperationException("The signed-in account changed.");
         transaction.Commit();
+    }
+
+    internal static RemoteDeviceUpdateResult? ApplyRemoteDeviceUpdate(
+        int userId,
+        int deviceId,
+        bool? isOn,
+        bool? isOnline)
+    {
+        if (userId <= 0 || deviceId <= 0)
+            return null;
+
+        using var connection = DatabaseConnection.GetConnection();
+        connection.Open();
+        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+
+        int roomId;
+        string roomName;
+        string deviceName;
+        string deviceType;
+        bool currentIsOn;
+        bool currentIsOnline;
+
+        using (var selectCmd = new SqlCommand("""
+            SELECT D.RoomID, R.RoomName, D.DeviceName, D.DeviceType, D.IsOn, D.IsOnline
+            FROM dbo.Devices D WITH (UPDLOCK, HOLDLOCK)
+            JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+            WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+            """, connection, transaction))
+        {
+            selectCmd.Parameters.Add(IntParameter("@DeviceID", deviceId));
+            selectCmd.Parameters.Add(IntParameter("@UserID", userId));
+
+            using var reader = selectCmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+
+            roomId = reader.GetInt32(0);
+            roomName = reader.GetString(1);
+            deviceName = reader.GetString(2);
+            deviceType = reader.GetString(3);
+            currentIsOn = reader.GetBoolean(4);
+            currentIsOnline = reader.GetBoolean(5);
+        }
+
+        bool nextIsOnline = isOnline ?? currentIsOnline;
+        bool nextIsOn = isOn ?? currentIsOn;
+        bool changed = nextIsOn != currentIsOn || nextIsOnline != currentIsOnline;
+
+        if (changed)
+        {
+            if (isOnline.HasValue && nextIsOnline != currentIsOnline)
+            {
+                using var onlineCmd = new SqlCommand("""
+                    UPDATE D SET D.IsOnline = @IsOnline
+                    FROM dbo.Devices D
+                    JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                    WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+                    """, connection, transaction);
+                onlineCmd.Parameters.Add(IntParameter("@DeviceID", deviceId));
+                onlineCmd.Parameters.Add(IntParameter("@UserID", userId));
+                onlineCmd.Parameters.Add(new SqlParameter("@IsOnline", SqlDbType.Bit) { Value = nextIsOnline });
+                onlineCmd.ExecuteNonQuery();
+            }
+
+            if (isOn.HasValue && nextIsOn != currentIsOn)
+            {
+                bool updatedViaLighting = false;
+                if (LightingRepository.IsLightingType(deviceType) && nextIsOnline)
+                {
+                    bool hasLightingTable;
+                    using (var tableCheckCmd = new SqlCommand(
+                        "SELECT CASE WHEN OBJECT_ID(N'dbo.DeviceLightingSettings', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
+                        connection, transaction))
+                    {
+                        hasLightingTable = Convert.ToInt32(tableCheckCmd.ExecuteScalar() ?? 0) == 1;
+                    }
+
+                    if (hasLightingTable)
+                    {
+                        LightingRepository.ChangeAsync(
+                            connection,
+                            transaction,
+                            userId,
+                            new(LightingAction.Power, DeviceId: deviceId, RoomId: roomId, On: nextIsOn),
+                            CancellationToken.None).GetAwaiter().GetResult();
+                        updatedViaLighting = true;
+                    }
+                }
+
+                if (!updatedViaLighting)
+                {
+                    using var powerCmd = new SqlCommand("""
+                        UPDATE D SET D.IsOn = @IsOn
+                        FROM dbo.Devices D
+                        JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+                        """, connection, transaction);
+                    powerCmd.Parameters.Add(IntParameter("@DeviceID", deviceId));
+                    powerCmd.Parameters.Add(IntParameter("@UserID", userId));
+                    powerCmd.Parameters.Add(new SqlParameter("@IsOn", SqlDbType.Bit) { Value = nextIsOn });
+                    powerCmd.ExecuteNonQuery();
+                }
+            }
+        }
+
+        if (UserSession.UserID != userId)
+            return null;
+
+        transaction.Commit();
+        return new RemoteDeviceUpdateResult(
+            deviceId,
+            roomId,
+            roomName,
+            deviceName,
+            deviceType,
+            nextIsOn,
+            nextIsOnline,
+            changed);
     }
 
     private const string PreviewSql = """

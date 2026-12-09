@@ -9,7 +9,7 @@ internal sealed record SecurityZone(int Id, string Name, string Description, boo
     string Door, DateTime? DoorTime, bool DoorSimulated, DateTime? MotionTime, bool MotionSimulated);
 internal sealed record SecurityCamera(int Id, int? ZoneId, string Name, string Room, bool IsOn, bool IsOnline);
 internal sealed record SecurityHistory(int Id, DateTime Time, string Zone, string Type, string Description,
-    string Severity, bool Simulated);
+    string Severity, bool Simulated, bool FromNetwork = false);
 internal sealed record SecurityHealth(decimal Integrity, decimal Reserve, int Signal, bool Firewall, DateTime Time);
 internal sealed record SecurityDiagnostic(SecurityHealth Health, bool Created);
 internal sealed record SecuritySnapshot(SecurityAlarm Alarm, List<SecurityZone> Zones, List<SecurityCamera> Cameras,
@@ -18,6 +18,7 @@ internal sealed record SecuritySnapshot(SecurityAlarm Alarm, List<SecurityZone> 
 internal sealed class SqlSecurityRepository
 {
     internal const string SimulationPrefix = "[Simulated] ";
+    internal const string NetworkPrefix = "[Network] ";
     private const string CameraPredicate = """
         (LOWER(LTRIM(RTRIM(D.DeviceType))) IN ('camera', 'security camera', 'smart camera')
          OR (LOWER(LTRIM(RTRIM(D.DeviceType))) = 'security' AND LOWER(D.DeviceName) LIKE '%camera%'))
@@ -183,7 +184,8 @@ internal sealed class SqlSecurityRepository
             string? description = item.Field<string>("EventDescription");
             return new SecurityHistory(item.Field<int>("EventID"), item.Field<DateTime>("EventTime"),
                 type is "AlarmArmed" or "AlarmDisarmed" ? "System" : item.Field<string>("RoomName")!,
-                type, Description(description), item.Field<string>("Severity")!, IsSimulated(description));
+                type, Description(description), item.Field<string>("Severity")!,
+                IsSimulated(description), IsNetwork(description));
         }).ToList();
     }
 
@@ -393,9 +395,183 @@ internal sealed class SqlSecurityRepository
     private static int CurrentUser() => UserSession.IsLoggedIn
         ? UserSession.UserID : throw new InvalidOperationException("Sign in to view or change security settings.");
 
+    internal static bool RecordNetworkAlert(
+        int userId,
+        string eventType,
+        string description,
+        string severity,
+        int? zoneId,
+        string? zoneName,
+        int? deviceId,
+        string? status)
+    {
+        if (userId <= 0)
+            return false;
+
+        string normalizedType = string.IsNullOrWhiteSpace(eventType) ? "SecurityAlert" : eventType.Trim();
+        if (normalizedType.Length > 50)
+            normalizedType = normalizedType[..50];
+
+        string normalizedSeverity = severity?.Trim().ToLowerInvariant() switch
+        {
+            "critical" => "Critical",
+            "info" => "Info",
+            _ => "Warning"
+        };
+
+        string cleanDescription = string.IsNullOrWhiteSpace(description) ? normalizedType : description.Trim();
+        string storedDescription = cleanDescription.StartsWith(NetworkPrefix, StringComparison.OrdinalIgnoreCase)
+            ? cleanDescription
+            : NetworkPrefix + cleanDescription;
+        if (storedDescription.Length > 250)
+            storedDescription = storedDescription[..250];
+
+        string normalizedStatus = (status ?? cleanDescription).Trim().ToLowerInvariant();
+        bool? zoneSecure = null;
+        if (normalizedType.Equals("Reset", StringComparison.OrdinalIgnoreCase))
+            zoneSecure = true;
+        else if (normalizedType.Equals("Door", StringComparison.OrdinalIgnoreCase))
+        {
+            if (normalizedStatus.Contains("open") || normalizedStatus.Contains("unlock"))
+                zoneSecure = false;
+            else if (normalizedStatus.Contains("close") || normalizedStatus.Contains("lock"))
+                zoneSecure = true;
+        }
+
+        bool canTriggerAlarm = normalizedType.Equals("Motion", StringComparison.OrdinalIgnoreCase) ||
+            (normalizedType.Equals("Door", StringComparison.OrdinalIgnoreCase) && zoneSecure == false);
+
+        using var connection = DatabaseConnection.GetConnection();
+        connection.Open();
+        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        using var command = new SqlCommand("""
+            SET XACT_ABORT ON;
+            DECLARE @LockResult int;
+            EXEC @LockResult = sys.sp_getapplock @Resource = @Lock, @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction', @LockTimeout = 2500;
+            IF @LockResult < 0 THROW 50003, 'Security settings are busy. Try again.', 1;
+
+            DECLARE @ResolvedZoneID int = NULL;
+            IF @ZoneID IS NOT NULL
+            BEGIN
+                SELECT TOP (1) @ResolvedZoneID = Z.ZoneID
+                FROM dbo.SecurityZones Z
+                JOIN dbo.Rooms R ON R.RoomID = Z.RoomID
+                WHERE Z.ZoneID = @ZoneID AND R.UserID = @UserID;
+            END;
+
+            IF @ResolvedZoneID IS NULL AND @ZoneName IS NOT NULL AND LEN(@ZoneName) > 0
+            BEGIN
+                SELECT TOP (1) @ResolvedZoneID = Z.ZoneID
+                FROM dbo.SecurityZones Z
+                JOIN dbo.Rooms R ON R.RoomID = Z.RoomID
+                WHERE R.UserID = @UserID AND LOWER(LTRIM(RTRIM(R.RoomName))) = LOWER(LTRIM(RTRIM(@ZoneName)))
+                ORDER BY Z.ZoneID;
+            END;
+
+            IF @ResolvedZoneID IS NULL AND @DeviceID IS NOT NULL
+            BEGIN
+                SELECT TOP (1) @ResolvedZoneID = Z.ZoneID
+                FROM dbo.Devices D
+                JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                JOIN dbo.SecurityZones Z ON Z.RoomID = R.RoomID
+                WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID
+                ORDER BY Z.ZoneID;
+            END;
+
+            IF @ResolvedZoneID IS NULL
+            BEGIN
+                SELECT TOP (1) @ResolvedZoneID = Z.ZoneID
+                FROM dbo.SecurityZones Z
+                JOIN dbo.Rooms R ON R.RoomID = Z.RoomID
+                WHERE R.UserID = @UserID
+                ORDER BY Z.ZoneID;
+            END;
+
+            IF @ResolvedZoneID IS NULL
+            BEGIN
+                SELECT 0;
+                RETURN;
+            END;
+
+            DECLARE @ResolvedDeviceID int = NULL;
+            IF @DeviceID IS NOT NULL
+            BEGIN
+                SELECT TOP (1) @ResolvedDeviceID = D.DeviceID
+                FROM dbo.Devices D
+                JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+            END;
+
+            DECLARE @Now datetime2 = SYSDATETIME();
+
+            IF @EventType = 'AlarmArmed' OR @EventType = 'AlarmDisarmed'
+            BEGIN
+                DECLARE @Armed bit = CASE WHEN @EventType = 'AlarmArmed' THEN 1 ELSE 0 END;
+                UPDATE dbo.SecuritySettings SET IsArmed = @Armed, UpdatedAt = @Now WHERE UserID = @UserID;
+                IF @@ROWCOUNT = 0
+                    INSERT dbo.SecuritySettings (UserID, IsArmed, UpdatedAt) VALUES (@UserID, @Armed, @Now);
+            END;
+
+            IF @ZoneSecure IS NOT NULL
+            BEGIN
+                UPDATE dbo.SecurityZones SET IsSecure = @ZoneSecure WHERE ZoneID = @ResolvedZoneID;
+            END;
+
+            INSERT dbo.SecurityEvents (ZoneID, DeviceID, EventType, EventDescription, Severity, EventTime)
+            VALUES (@ResolvedZoneID, @ResolvedDeviceID, @EventType, @EventDescription, @Severity, @Now);
+
+            IF @CanTriggerAlarm = 1 AND EXISTS (
+                SELECT 1 FROM dbo.SecuritySettings S
+                WHERE S.UserID = @UserID AND S.IsArmed = 1 AND NOT EXISTS (
+                    SELECT 1 FROM dbo.SecurityEvents E
+                    JOIN dbo.SecurityZones Z ON Z.ZoneID = E.ZoneID
+                    JOIN dbo.Rooms R ON R.RoomID = Z.RoomID
+                    WHERE R.UserID = @UserID AND E.EventType = 'AlarmTriggered' AND E.EventTime >= S.UpdatedAt
+                )
+            )
+            BEGIN
+                INSERT dbo.SecurityEvents (ZoneID, DeviceID, EventType, EventDescription, Severity, EventTime)
+                VALUES (@ResolvedZoneID, @ResolvedDeviceID, 'AlarmTriggered', @NetworkAlarmDesc, 'Critical', @Now);
+            END;
+
+            SELECT 1;
+            """, connection, transaction);
+
+        string? trimmedZoneName = string.IsNullOrWhiteSpace(zoneName) ? null : zoneName.Trim();
+        if (trimmedZoneName is { Length: > 100 })
+            trimmedZoneName = trimmedZoneName[..100];
+
+        command.Parameters.Add(Int("@UserID", userId));
+        command.Parameters.Add("@Lock", SqlDbType.NVarChar, 255).Value = $"SmartHome.Security.{userId}";
+        command.Parameters.Add(new SqlParameter("@ZoneID", SqlDbType.Int) { Value = (object?)zoneId ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@ZoneName", SqlDbType.NVarChar, 100) { Value = (object?)trimmedZoneName ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@DeviceID", SqlDbType.Int) { Value = (object?)deviceId ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@EventType", SqlDbType.NVarChar, 50) { Value = normalizedType });
+        command.Parameters.Add(new SqlParameter("@EventDescription", SqlDbType.NVarChar, 250) { Value = storedDescription });
+        command.Parameters.Add(new SqlParameter("@Severity", SqlDbType.NVarChar, 20) { Value = normalizedSeverity });
+        command.Parameters.Add(new SqlParameter("@ZoneSecure", SqlDbType.Bit) { Value = (object?)zoneSecure ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@CanTriggerAlarm", SqlDbType.Bit) { Value = canTriggerAlarm });
+        command.Parameters.Add(new SqlParameter("@NetworkAlarmDesc", SqlDbType.NVarChar, 250) { Value = NetworkPrefix + "Alarm triggered" });
+
+        int inserted = Convert.ToInt32(command.ExecuteScalar() ?? 0);
+        if (UserSession.UserID == userId)
+            transaction.Commit();
+
+        return inserted == 1;
+    }
+
     private static SqlParameter Int(string name, int value) => new(name, SqlDbType.Int) { Value = value };
     private static bool IsSimulated(string? value) => value?.StartsWith(SimulationPrefix, StringComparison.OrdinalIgnoreCase) == true;
-    private static string Description(string? value) => IsSimulated(value) ? value![SimulationPrefix.Length..] : value ?? "";
+    private static bool IsNetwork(string? value) => value?.StartsWith(NetworkPrefix, StringComparison.OrdinalIgnoreCase) == true;
+    private static string Description(string? value)
+    {
+        if (IsSimulated(value))
+            return value![SimulationPrefix.Length..];
+        if (IsNetwork(value))
+            return value![NetworkPrefix.Length..];
+        return value ?? "";
+    }
     private static string DoorState(string? value)
     {
         string description = Description(value);

@@ -358,7 +358,11 @@ namespace WinFormsApp2
         {
             ClearMainArea();
             DisposeAutomationEngine();
-            NetworkManager.Instance.ConnectionStatusChanged -= OnNetworkStatusChanged;
+            DetachNetworkEventHandlers();
+            globalAlertPopup?.Dispose();
+            globalAlertPopup = null;
+            networkStatusToolTip?.Dispose();
+            networkStatusToolTip = null;
             base.OnFormClosed(e);
         }
 
@@ -793,11 +797,29 @@ namespace WinFormsApp2
         // TCP NETWORK CLIENT INTEGRATION
         // ==========================================
         private NetworkConnectionForm? networkConnectionForm;
+        private ToolTip? networkStatusToolTip;
+        private SecurityAlarmPopup? globalAlertPopup;
 
         private async Task InitializeNetworkConnectionAsync()
         {
+            SecurityNetworkingService.Instance.Initialize();
+
             NetworkManager.Instance.ConnectionStatusChanged -= OnNetworkStatusChanged;
             NetworkManager.Instance.ConnectionStatusChanged += OnNetworkStatusChanged;
+
+            SecurityNetworkingService.Instance.SecurityAlertReceived -= OnNetworkSecurityAlertReceived;
+            SecurityNetworkingService.Instance.SecurityAlertReceived += OnNetworkSecurityAlertReceived;
+
+            SecurityNetworkingService.Instance.BroadcastReceived -= OnNetworkBroadcastReceived;
+            SecurityNetworkingService.Instance.BroadcastReceived += OnNetworkBroadcastReceived;
+
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkDeviceUpdateReceived;
+            SecurityNetworkingService.Instance.DeviceUpdateReceived += OnNetworkDeviceUpdateReceived;
+
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
+
+            networkStatusToolTip ??= new ToolTip();
 
             lblConnection.Cursor = Cursors.Hand;
             lblConnection.Click -= LblConnection_Click;
@@ -816,6 +838,9 @@ namespace WinFormsApp2
             {
                 // Keep UI responsive even if the server is currently offline
                 System.Diagnostics.Debug.WriteLine($"Initial TCP connection skipped: {ex.Message}");
+                SecurityNetworkingService.Instance.ReportConnectionError(
+                    "Initial Connection",
+                    $"Server unreachable ({ex.Message}). Running in local database mode.");
                 UpdateConnectionLabel(false);
             }
         }
@@ -837,18 +862,60 @@ namespace WinFormsApp2
 
         private void OnNetworkStatusChanged(bool isConnected, string statusText)
         {
-            if (IsDisposed || Disposing || !IsHandleCreated)
+            UiThreadHelper.RunSafe(this, () => UpdateConnectionLabel(isConnected));
+        }
+
+        private void OnNetworkSecurityAlertReceived(SecurityAlertPayload alert)
+        {
+            RefreshNotificationsUiSafe();
+
+            bool isCritical = alert.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase) ||
+                alert.EventType.Equals("AlarmTriggered", StringComparison.OrdinalIgnoreCase);
+
+            if (!isCritical)
                 return;
 
-            try
+            UiThreadHelper.RunSafe(this, () =>
             {
-                if (InvokeRequired)
-                    BeginInvoke(new Action(() => UpdateConnectionLabel(isConnected)));
-                else
-                    UpdateConnectionLabel(isConnected);
-            }
-            catch (ObjectDisposedException) { }
-            catch (InvalidOperationException) { }
+                // SecurityUserControl shows its own alarm popup when currently active.
+                if (pnlMainArea.Controls.Cast<Control>().FirstOrDefault() is SecurityUserControl)
+                    return;
+
+                string details = string.IsNullOrWhiteSpace(alert.ZoneName)
+                    ? alert.Message
+                    : $"{alert.ZoneName}: {alert.Message}";
+
+                globalAlertPopup?.Close();
+                globalAlertPopup = new SecurityAlarmPopup(alert.Title, details, alert.EffectiveTimestamp);
+                globalAlertPopup.StartPosition = FormStartPosition.Manual;
+                globalAlertPopup.Location = new Point(
+                    Location.X + Math.Max(0, (Width - globalAlertPopup.Width) / 2),
+                    Location.Y + Math.Max(0, (Height - globalAlertPopup.Height) / 2));
+                globalAlertPopup.Show(this);
+            });
+        }
+
+        private void OnNetworkBroadcastReceived(BroadcastMessagePayload broadcast)
+        {
+            RefreshNotificationsUiSafe();
+        }
+
+        private void OnNetworkDeviceUpdateReceived(DeviceUpdatePayload update)
+        {
+            RefreshNotificationsUiSafe();
+        }
+
+        private void OnNetworkConnectionErrorOccurred(NetworkErrorInfo error)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                if (lblConnection.IsDisposed || networkStatusToolTip == null)
+                    return;
+
+                networkStatusToolTip.SetToolTip(
+                    lblConnection,
+                    $"Click to manage connection · {error.Context}: {error.Message}");
+            });
         }
 
         private void UpdateConnectionLabel(bool isConnected)
@@ -860,11 +927,32 @@ namespace WinFormsApp2
             lblConnection.ForeColor = isConnected
                 ? Color.FromArgb(49, 227, 128)
                 : Color.FromArgb(235, 87, 87);
+
+            if (networkStatusToolTip != null)
+            {
+                string? lastError = SecurityNetworkingService.Instance.LastConnectionError;
+                string tip = isConnected
+                    ? $"Connected to {NetworkManager.Instance.Client.CurrentServerIP}:{NetworkManager.Instance.Client.CurrentPort} · Click to open Network Connection"
+                    : string.IsNullOrWhiteSpace(lastError)
+                        ? "Disconnected · Click to connect to Smart Home Server"
+                        : $"Disconnected ({lastError}) · Click to reconnect";
+                networkStatusToolTip.SetToolTip(lblConnection, tip);
+            }
+        }
+
+        private void DetachNetworkEventHandlers()
+        {
+            NetworkManager.Instance.ConnectionStatusChanged -= OnNetworkStatusChanged;
+            SecurityNetworkingService.Instance.SecurityAlertReceived -= OnNetworkSecurityAlertReceived;
+            SecurityNetworkingService.Instance.BroadcastReceived -= OnNetworkBroadcastReceived;
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkDeviceUpdateReceived;
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
         }
 
         private async Task ShutdownNetworkAsync()
         {
-            NetworkManager.Instance.ConnectionStatusChanged -= OnNetworkStatusChanged;
+            DetachNetworkEventHandlers();
+            SecurityNetworkingService.Instance.Shutdown();
             await NetworkManager.Instance.DisconnectAsync();
         }
     }

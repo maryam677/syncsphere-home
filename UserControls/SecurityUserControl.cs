@@ -16,6 +16,7 @@ namespace WinFormsApp2.UserControls
         private readonly DataGridView historyGrid = new BufferedHistoryGrid();
         private readonly Panel historyCard = new();
         private readonly Label historyTitle = new();
+        private readonly Button sendAlertButton = new();
         private readonly Button cameraList = new();
         private readonly FlowLayoutPanel zonePager = new();
         private readonly Label pageNumber = new();
@@ -35,6 +36,8 @@ namespace WinFormsApp2.UserControls
         private bool reportPending;
         private bool arranging;
         private int sessionUserId;
+        private string? lastNetworkNotice;
+        private bool networkSubscribed;
 
         public SecurityUserControl()
         {
@@ -65,6 +68,8 @@ namespace WinFormsApp2.UserControls
             BuildZonePager();
             ConfigureZoneActions();
             btnArm.Enabled = btnDisarm.Enabled = chkAutoSim.Enabled = btnsystem.Enabled = cameraList.Enabled = false;
+            SubscribeSecurityNetworking();
+            UpdateNetworkSubtitle();
             RenderAlarm();
             RenderZones();
             RenderHealth();
@@ -108,8 +113,27 @@ namespace WinFormsApp2.UserControls
                 Dispose();
         }
 
+        private void SubscribeSecurityNetworking()
+        {
+            if (networkSubscribed)
+                return;
+
+            SecurityNetworkingService.Instance.Initialize();
+            SecurityNetworkingService.Instance.SecurityAlertReceived += OnNetworkSecurityAlertReceived;
+            SecurityNetworkingService.Instance.ConnectionStatusChanged += OnNetworkConnectionStatusChanged;
+            SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
+            networkSubscribed = true;
+        }
+
         private void DetachSecurityEvents()
         {
+            if (networkSubscribed)
+            {
+                SecurityNetworkingService.Instance.SecurityAlertReceived -= OnNetworkSecurityAlertReceived;
+                SecurityNetworkingService.Instance.ConnectionStatusChanged -= OnNetworkConnectionStatusChanged;
+                SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
+                networkSubscribed = false;
+            }
             tmrAuto.Stop();
             tmrUi.Stop();
             diagnosticRun?.Cancel();
@@ -122,10 +146,16 @@ namespace WinFormsApp2.UserControls
         {
             historyCard.BackColor = zoneLiving.BackColor;
             historyCard.Bounds = new Rectangle(panel1.Left, panel1.Bottom + 16, panel1.Width, 288);
-            historyTitle.Bounds = new Rectangle(16, 12, 580, 28);
+            historyTitle.Bounds = new Rectangle(16, 12, Math.Max(200, historyCard.Width - 266), 28);
+            historyTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            historyTitle.AutoEllipsis = true;
             historyTitle.ForeColor = Color.White;
             historyTitle.Font = lblAlarmCaption.Font;
             historyTitle.Text = "Security event history";
+            ConfigureButton(sendAlertButton, "Send Alert", 112);
+            sendAlertButton.Location = new Point(historyCard.Width - 246, 10);
+            sendAlertButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            sendAlertButton.Click += SendManualAlert_Click;
             ConfigureButton(cameraList, "Cameras", 108);
             cameraList.Location = new Point(historyCard.Width - 124, 10);
             cameraList.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -156,8 +186,9 @@ namespace WinFormsApp2.UserControls
             {
                 Name = "colSource", HeaderText = "Source", FillWeight = 80
             });
+            tips.SetToolTip(sendAlertButton, "Send a security alert to the Smart Home Server using the shared TCP client.");
             tips.SetToolTip(cameraList, "View and control all your cameras, including cameras without a security zone.");
-            historyCard.Controls.AddRange([historyTitle, cameraList, historyGrid]);
+            historyCard.Controls.AddRange([historyTitle, sendAlertButton, cameraList, historyGrid]);
             Controls.Add(historyCard);
         }
 
@@ -255,11 +286,33 @@ namespace WinFormsApp2.UserControls
             }
         }
 
-        private void btnArm_Click(object? sender, EventArgs e) => Execute(() => repository.SetArmed(true));
+        private void btnArm_Click(object? sender, EventArgs e)
+        {
+            if (Execute(() => repository.SetArmed(true)))
+            {
+                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                    Title: "Security System Armed",
+                    Message: "Security alarm system has been armed.",
+                    Severity: "Info",
+                    EventType: "AlarmArmed",
+                    Action: "ARM",
+                    Status: "Armed"));
+            }
+        }
+
         private void btnDisarm_Click(object? sender, EventArgs e)
         {
             tmrAuto.Stop();
-            Execute(() => repository.SetArmed(false));
+            if (Execute(() => repository.SetArmed(false)))
+            {
+                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                    Title: "Security System Disarmed",
+                    Message: "Security alarm system has been disarmed.",
+                    Severity: "Info",
+                    EventType: "AlarmDisarmed",
+                    Action: "DISARM",
+                    Status: "Disarmed"));
+            }
         }
 
         private void chkAutoSim_CheckedChanged(object? sender, EventArgs e)
@@ -275,13 +328,49 @@ namespace WinFormsApp2.UserControls
         private void btnMotion_Click(object? sender, EventArgs e)
         {
             if (sender is Button { Tag: SecurityZone zone })
-                Execute(() => repository.SimulateMotion(zone.Id));
+            {
+                bool wasArmed = snapshot?.Alarm.State == AlarmState.Armed;
+                if (Execute(() => repository.SimulateMotion(zone.Id)))
+                {
+                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                        Title: wasArmed ? $"Security Alarm Triggered — {zone.Name}" : $"Motion Detected — {zone.Name}",
+                        Message: wasArmed
+                            ? $"Alarm triggered by motion detected in {zone.Name}."
+                            : $"Motion detected in {zone.Name}.",
+                        Severity: wasArmed ? "Critical" : "Warning",
+                        EventType: wasArmed ? "AlarmTriggered" : "Motion",
+                        Action: "MOTION_DETECTED",
+                        ZoneId: zone.Id,
+                        ZoneName: zone.Name,
+                        Status: wasArmed ? "Triggered" : "Motion"));
+                }
+            }
         }
 
         private void btnDoor_Click(object? sender, EventArgs e)
         {
             if (sender is Button { Tag: SecurityZone zone })
-                Execute(() => repository.SimulateDoor(zone.Id, zone.Door != "Open"));
+            {
+                bool opening = zone.Door != "Open";
+                bool wasArmed = snapshot?.Alarm.State == AlarmState.Armed;
+                if (Execute(() => repository.SimulateDoor(zone.Id, opening)))
+                {
+                    bool triggersAlarm = opening && wasArmed;
+                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                        Title: triggersAlarm
+                            ? $"Security Alarm Triggered — {zone.Name}"
+                            : opening ? $"Door Opened — {zone.Name}" : $"Door Closed — {zone.Name}",
+                        Message: triggersAlarm
+                            ? $"Alarm triggered because a door opened in {zone.Name}."
+                            : opening ? $"Door opened in {zone.Name}." : $"Door closed in {zone.Name}.",
+                        Severity: triggersAlarm ? "Critical" : opening ? "Warning" : "Info",
+                        EventType: triggersAlarm ? "AlarmTriggered" : "Door",
+                        Action: opening ? "DOOR_OPENED" : "DOOR_CLOSED",
+                        ZoneId: zone.Id,
+                        ZoneName: zone.Name,
+                        Status: opening ? "Open" : "Closed"));
+                }
+            }
         }
 
         private void btnCamera_Click(object? sender, EventArgs e)
@@ -310,7 +399,20 @@ namespace WinFormsApp2.UserControls
                 {
                     var latest = snapshot?.Cameras.FirstOrDefault(item => item.Id == camera.Id);
                     if (latest?.IsOnline == true)
-                        Execute(() => repository.SetCameraPower(latest.Id, !latest.IsOn));
+                    {
+                        bool nextOn = !latest.IsOn;
+                        if (Execute(() => repository.SetCameraPower(latest.Id, nextOn)))
+                        {
+                            _ = SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
+                                latest.Id,
+                                roomId: null,
+                                deviceName: latest.Name,
+                                isOn: nextOn,
+                                isOnline: latest.IsOnline,
+                                action: nextOn ? "TURN_ON" : "TURN_OFF",
+                                message: $"Camera '{latest.Name}' in {latest.Room} turned {(nextOn ? "ON" : "OFF")}.");
+                        }
+                    }
                 };
                 menu.Items.Add(item);
             }
@@ -322,7 +424,20 @@ namespace WinFormsApp2.UserControls
         private void btnReset_Click(object? sender, EventArgs e)
         {
             if (sender is Button { Tag: SecurityZone zone })
-                Execute(() => repository.ResetZone(zone.Id));
+            {
+                if (Execute(() => repository.ResetZone(zone.Id)))
+                {
+                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                        Title: $"Zone Reset — {zone.Name}",
+                        Message: $"Security zone {zone.Name} was reset and secured.",
+                        Severity: "Info",
+                        EventType: "Reset",
+                        Action: "RESET_ZONE",
+                        ZoneId: zone.Id,
+                        ZoneName: zone.Name,
+                        Status: "Secure"));
+                }
+            }
         }
 
         private void tmrAuto_Tick(object? sender, EventArgs e)
@@ -331,8 +446,27 @@ namespace WinFormsApp2.UserControls
                 snapshot is not { Alarm: { AutoSimulate: true, State: AlarmState.Armed } } current || current.Zones.Count == 0)
                 return;
             var zone = current.Zones[Random.Shared.Next(current.Zones.Count)];
-            Execute(() => repository.SimulateAutomatically(zone.Id, Random.Shared.Next(2) == 0,
-                zone.Door != "Open"), reportErrors: false);
+            bool motion = Random.Shared.Next(2) == 0;
+            bool opening = zone.Door != "Open";
+            if (Execute(() => repository.SimulateAutomatically(zone.Id, motion, opening), reportErrors: false))
+            {
+                bool triggersAlarm = motion || opening;
+                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
+                    Title: triggersAlarm
+                        ? $"Security Alarm Triggered — {zone.Name}"
+                        : $"Door Closed — {zone.Name}",
+                    Message: motion
+                        ? $"Automated security simulation detected motion in {zone.Name}."
+                        : opening
+                            ? $"Automated security simulation detected door opened in {zone.Name}."
+                            : $"Automated security simulation closed door in {zone.Name}.",
+                    Severity: triggersAlarm ? "Critical" : "Info",
+                    EventType: triggersAlarm ? "AlarmTriggered" : "Door",
+                    Action: motion ? "MOTION_DETECTED" : opening ? "DOOR_OPENED" : "DOOR_CLOSED",
+                    ZoneId: zone.Id,
+                    ZoneName: zone.Name,
+                    Status: triggersAlarm ? "Triggered" : "Closed"));
+            }
         }
 
         private bool CanUpdate => Visible && !IsDisposed && !Disposing && Parent is not null &&
@@ -353,19 +487,150 @@ namespace WinFormsApp2.UserControls
                 RefreshSecurity(reportErrors: false);
         }
 
-        private void Execute(Action action, bool reportErrors = true)
+        private bool Execute(Action action, bool reportErrors = true)
         {
             if (snapshot is null || !CanUpdate)
-                return;
+                return false;
+            bool succeeded = false;
             try
             {
                 action();
+                succeeded = true;
             }
             catch (SqlException ex)
             {
                 ReportError(ex, reportErrors);
             }
             RefreshSecurity(reportErrors);
+            return succeeded;
+        }
+
+        private async void SendManualAlert_Click(object? sender, EventArgs e)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            var activeZone = snapshot?.Zones.FirstOrDefault(z => !z.IsSecure || z.Door is "Open" or "Unlocked")
+                ?? snapshot?.Zones.FirstOrDefault();
+
+            AlarmState state = snapshot?.Alarm.State ?? AlarmState.Disarmed;
+            string zoneLabel = activeZone?.Name ?? "System";
+            string severity = state == AlarmState.Triggered ? "Critical" : "Warning";
+            string alertMessage = state == AlarmState.Triggered
+                ? $"Security alarm triggered in {zoneLabel}."
+                : $"Manual security alert issued for {zoneLabel} (Alarm: {state}).";
+
+            sendAlertButton.Enabled = false;
+            try
+            {
+                NetworkSendResult result = await PublishSecurityAlertAsync(new SecurityAlertPayload(
+                    Title: $"Security Alert — {zoneLabel}",
+                    Message: alertMessage,
+                    Severity: severity,
+                    EventType: state == AlarmState.Triggered ? "AlarmTriggered" : "SecurityAlert",
+                    Action: "MANUAL_ALERT",
+                    ZoneId: activeZone?.Id,
+                    ZoneName: activeZone?.Name,
+                    Status: state.ToString()));
+
+                if (!IsDisposed && !Disposing && !result.Sent)
+                {
+                    MessageBox.Show(
+                        this,
+                        result.ErrorMessage ?? "Could not send security alert because the server is not connected.",
+                        "Security Networking",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                    sendAlertButton.Enabled = true;
+            }
+        }
+
+        private async Task<NetworkSendResult> PublishSecurityAlertAsync(SecurityAlertPayload alert)
+        {
+            NetworkSendResult result = await SecurityNetworkingService.Instance.SendSecurityAlertAsync(alert);
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                lastNetworkNotice = result.Sent
+                    ? $"Alert sent at {DateTime.Now:HH:mm:ss}"
+                    : result.ErrorMessage ?? "Server disconnected";
+                UpdateNetworkSubtitle();
+            });
+            return result;
+        }
+
+        private void OnNetworkSecurityAlertReceived(SecurityAlertPayload alert)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                lastNetworkNotice = $"Received: {alert.Title}";
+                UpdateNetworkSubtitle();
+
+                if (!CanUpdate)
+                    return;
+
+                RefreshSecurity(reportErrors: false);
+
+                bool isCritical = alert.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase) ||
+                    alert.EventType.Equals("AlarmTriggered", StringComparison.OrdinalIgnoreCase);
+
+                if (isCritical)
+                {
+                    string details = string.IsNullOrWhiteSpace(alert.ZoneName)
+                        ? alert.Message
+                        : $"{alert.ZoneName}: {alert.Message}";
+                    alarmPopup?.Close();
+                    alarmPopup = new SecurityAlarmPopup(alert.Title, details, alert.EffectiveTimestamp);
+                    CenterAlarm(alarmPopup);
+                    alarmPopup.Show(FindForm());
+                }
+            });
+        }
+
+        private void OnNetworkConnectionStatusChanged(bool isConnected, string statusText)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                if (isConnected)
+                    lastNetworkNotice = null;
+                UpdateNetworkSubtitle();
+            });
+        }
+
+        private void OnNetworkConnectionErrorOccurred(NetworkErrorInfo error)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                lastNetworkNotice = $"{error.Context}: {error.Message}";
+                UpdateNetworkSubtitle();
+            });
+        }
+
+        private void UpdateNetworkSubtitle()
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            bool connected = SecurityNetworkingService.Instance.IsConnected;
+            string? error = SecurityNetworkingService.Instance.LastConnectionError;
+            string statusPart = connected ? "Live server connected" : "Server offline (Local DB)";
+
+            SetText(lblSubtitle, $"Monitor home security · {statusPart}");
+
+            string fullTip = connected
+                ? string.IsNullOrWhiteSpace(lastNetworkNotice)
+                    ? "Connected to Smart Home Server for real-time security alerts."
+                    : $"Connected · {lastNetworkNotice}"
+                : string.IsNullOrWhiteSpace(error)
+                    ? "Not connected to Smart Home Server. Local database features remain active."
+                    : $"Server offline · {error}";
+
+            if (tips.GetToolTip(lblSubtitle) != fullTip)
+                tips.SetToolTip(lblSubtitle, fullTip);
         }
 
         private void RefreshSecurity(bool reportErrors)
@@ -585,7 +850,7 @@ namespace WinFormsApp2.UserControls
                     string detail = item.Description.Length == 0 ? item.Type : item.Description;
                     bool userAction = item.Type is "AlarmArmed" or "AlarmDisarmed" ||
                         item.Type == "Camera" && item.Description.StartsWith("Camera turned ", StringComparison.Ordinal);
-                    string source = item.Simulated ? "Simulated" : userAction ? "User action" : "Unspecified";
+                    string source = item.Simulated ? "Simulated" : item.FromNetwork ? "Network" : userAction ? "User action" : "Unspecified";
                     int index = historyGrid.Rows.Add(item.Time.ToString("g"), detail, item.Zone, item.Severity, source);
                     historyGrid.Rows[index].Tag = item.Id;
                 }
@@ -717,6 +982,14 @@ namespace WinFormsApp2.UserControls
         {
             lblPopupTitle.Text = simulated ? "Simulated alarm" : "Alarm triggered";
             lblPopupMessage.Text = "Source: " + source + "\r\n" + time.ToString("HH:mm:ss");
+        }
+
+        public SecurityAlarmPopup(string title, string details, DateTime time) : this()
+        {
+            lblPopupTitle.AutoEllipsis = true;
+            lblPopupMessage.AutoEllipsis = true;
+            lblPopupTitle.Text = string.IsNullOrWhiteSpace(title) ? "Security Alert" : title;
+            lblPopupMessage.Text = details + "\r\n" + time.ToString("HH:mm:ss");
         }
 
         protected override bool ShowWithoutActivation => true;

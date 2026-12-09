@@ -78,9 +78,28 @@ namespace WinFormsApp2
                 DisposeNotificationBadge();
             };
 
+            NotificationService.NotificationsChanged -= OnNotificationsChanged;
+            NotificationService.NotificationsChanged += OnNotificationsChanged;
+
             RefreshNotificationBadge();
 
             notificationBadgeTimer.Start();
+        }
+
+        private void OnNotificationsChanged(int userId)
+        {
+            if (userId > 0 && userId == UserSession.UserID)
+                RefreshNotificationsUiSafe();
+        }
+
+        internal void RefreshNotificationsUiSafe()
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                RefreshNotificationBadge();
+                if (pnlNotificationsMenu.Visible)
+                    LoadNotificationPopup();
+            });
         }
 
         private void UpdateNotificationBadgePosition()
@@ -106,9 +125,15 @@ namespace WinFormsApp2
                 notificationBadge.IsDisposed)
                 return;
 
+            int liveUnsavedCount =
+                SecurityNetworkingService.Instance.GetRecentUnsavedNotifications().Count;
+
             if (!UserSession.IsLoggedIn)
             {
-                notificationBadge.Visible = false;
+                notificationBadge.Text = liveUnsavedCount > 99 ? "99+" : liveUnsavedCount.ToString();
+                notificationBadge.Visible = liveUnsavedCount > 0;
+                if (notificationBadge.Visible)
+                    notificationBadge.BringToFront();
                 return;
             }
 
@@ -128,7 +153,7 @@ namespace WinFormsApp2
                     )
                 );
 
-                int unreadCount = Convert.ToInt32(result);
+                int unreadCount = Convert.ToInt32(result) + liveUnsavedCount;
 
                 notificationBadge.Text =
                     unreadCount > 99
@@ -142,7 +167,10 @@ namespace WinFormsApp2
             }
             catch (Exception ex)
             {
-                notificationBadge.Visible = false;
+                notificationBadge.Text = liveUnsavedCount > 99 ? "99+" : liveUnsavedCount.ToString();
+                notificationBadge.Visible = liveUnsavedCount > 0;
+                if (notificationBadge.Visible)
+                    notificationBadge.BringToFront();
 
                 System.Diagnostics.Debug.WriteLine(
                     "Notification Badge Error: "
@@ -153,6 +181,8 @@ namespace WinFormsApp2
 
         private void DisposeNotificationBadge()
         {
+            NotificationService.NotificationsChanged -= OnNotificationsChanged;
+
             if (notificationBadgeTimer != null)
             {
                 notificationBadgeTimer.Stop();

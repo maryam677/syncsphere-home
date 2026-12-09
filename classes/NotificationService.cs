@@ -6,12 +6,32 @@ namespace WinFormsApp2.classes
 {
     public static class NotificationService
     {
+        public static event Action<int, string, string, string>? NotificationCreated;
+        public static event Action<int>? NotificationsChanged;
+
         public static bool CreateNotification(
             int userID,
             string title,
             string message,
             string notificationType)
         {
+            return TryCreateNotification(
+                userID,
+                title,
+                message,
+                notificationType,
+                out _);
+        }
+
+        public static bool TryCreateNotification(
+            int userID,
+            string title,
+            string message,
+            string notificationType,
+            out bool suppressedByUserSettings)
+        {
+            suppressedByUserSettings = false;
+
             if (userID <= 0)
                 return false;
 
@@ -22,11 +42,14 @@ namespace WinFormsApp2.classes
 
             try
             {
-                notificationType = notificationType.Trim();
+                title = Truncate(title.Trim(), 100);
+                message = Truncate(message.Trim(), 500);
+                notificationType = Truncate(notificationType.Trim(), 50);
 
                 if (!IsNotificationEnabled(
                     userID, notificationType))
                 {
+                    suppressedByUserSettings = true;
                     return false;
                 }
 
@@ -65,7 +88,14 @@ namespace WinFormsApp2.classes
                         notificationType)
                 );
 
-                return rows > 0;
+                if (rows > 0)
+                {
+                    SafeRaiseNotificationCreated(userID, title, message, notificationType);
+                    NotifyNotificationsChanged(userID);
+                    return true;
+                }
+
+                return false;
             }
             catch (Exception ex)
             {
@@ -75,6 +105,61 @@ namespace WinFormsApp2.classes
 
                 return false;
             }
+        }
+
+        public static void NotifyNotificationsChanged(int userID)
+        {
+            if (userID <= 0)
+                return;
+
+            Action<int>? handler = NotificationsChanged;
+            if (handler == null)
+                return;
+
+            foreach (Delegate subscriber in handler.GetInvocationList())
+            {
+                try
+                {
+                    ((Action<int>)subscriber)(userID);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        "Notification Changed Subscriber Error: " + ex.Message
+                    );
+                }
+            }
+        }
+
+        private static void SafeRaiseNotificationCreated(
+            int userID,
+            string title,
+            string message,
+            string notificationType)
+        {
+            Action<int, string, string, string>? handler = NotificationCreated;
+            if (handler == null)
+                return;
+
+            foreach (Delegate subscriber in handler.GetInvocationList())
+            {
+                try
+                {
+                    ((Action<int, string, string, string>)subscriber)(
+                        userID, title, message, notificationType);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        "Notification Created Subscriber Error: " + ex.Message
+                    );
+                }
+            }
+        }
+
+        private static string Truncate(string value, int maxLength)
+        {
+            return value.Length <= maxLength ? value : value[..maxLength];
         }
 
         private static bool IsNotificationEnabled(

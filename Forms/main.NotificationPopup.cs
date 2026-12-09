@@ -91,7 +91,35 @@ namespace WinFormsApp2
                     control.Dispose();
                 }
 
+                var liveUnsaved =
+                    SecurityNetworkingService.Instance.GetRecentUnsavedNotifications(3);
+
+                int addedCards = 0;
+                foreach (NetworkNotificationEntry liveItem in liveUnsaved)
+                {
+                    AddNotificationPopupCard(liveItem.Title, liveItem.Message, isRead: false);
+                    addedCards++;
+                }
+
                 if (!UserSession.IsLoggedIn)
+                {
+                    if (addedCards == 0)
+                    {
+                        Label emptyLabel = new Label
+                        {
+                            Text = "No notifications yet.",
+                            ForeColor = Color.Silver,
+                            AutoSize = true,
+                            Margin = new Padding(8, 15, 0, 0)
+                        };
+
+                        notificationPopupList.Controls.Add(emptyLabel);
+                    }
+                    return;
+                }
+
+                int remainingSlots = Math.Max(0, 3 - addedCards);
+                if (remainingSlots == 0)
                     return;
 
                 using DataTable notifications =
@@ -114,7 +142,7 @@ namespace WinFormsApp2
                         UserSession.UserID)
                 );
 
-                if (notifications.Rows.Count == 0)
+                if (notifications.Rows.Count == 0 && addedCards == 0)
                 {
                     Label emptyLabel = new Label
                     {
@@ -132,20 +160,26 @@ namespace WinFormsApp2
 
                 foreach (DataRow row in notifications.Rows)
                 {
+                    if (addedCards >= 3)
+                        break;
                     AddNotificationPopupCard(row);
+                    addedCards++;
                 }
             }
             catch (Exception ex)
             {
-                Label errorLabel = new Label
+                if (notificationPopupList.Controls.Count == 0)
                 {
-                    Text = "Unable to load notifications.",
-                    ForeColor = Color.OrangeRed,
-                    AutoSize = true
-                };
+                    Label errorLabel = new Label
+                    {
+                        Text = "Unable to load notifications.",
+                        ForeColor = Color.OrangeRed,
+                        AutoSize = true
+                    };
 
-                notificationPopupList.Controls.Add(
-                    errorLabel);
+                    notificationPopupList.Controls.Add(
+                        errorLabel);
+                }
 
                 System.Diagnostics.Debug.WriteLine(
                     ex.Message);
@@ -158,9 +192,6 @@ namespace WinFormsApp2
 
         private void AddNotificationPopupCard(DataRow row)
         {
-            if (notificationPopupList == null)
-                return;
-
             bool isRead =
                 Convert.ToBoolean(row["IsRead"]);
 
@@ -169,6 +200,17 @@ namespace WinFormsApp2
 
             string message =
                 Convert.ToString(row["Message"]) ?? "";
+
+            AddNotificationPopupCard(notificationTitle, message, isRead);
+        }
+
+        private void AddNotificationPopupCard(
+            string notificationTitle,
+            string message,
+            bool isRead)
+        {
+            if (notificationPopupList == null)
+                return;
 
             int cardWidth = Math.Max(
                 100,

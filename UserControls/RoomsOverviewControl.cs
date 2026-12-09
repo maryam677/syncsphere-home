@@ -17,9 +17,13 @@ public partial class RoomsOverviewControl : UserControl
     private readonly Label roomCount = new();
     private readonly Label empty = new();
     private List<RoomSummary> rooms = [];
+    private List<DeviceRecord> deviceList = [];
     private ILookup<int, DeviceRecord> devices = Array.Empty<DeviceRecord>().ToLookup(device => device.Room.RoomId);
     private bool refreshing;
     private bool loadFailed;
+    private int pendingNetworkReload;
+    private int networkReloadQueued;
+    private string? networkNotice;
 
     public RoomsOverviewControl()
     {
@@ -55,7 +59,171 @@ public partial class RoomsOverviewControl : UserControl
         typeFilter.SelectedIndexChanged += (_, _) => RenderCards();
         Resize += (_, _) => LayoutDashboard();
         Paint += PaintHeader;
+        SubscribeToRoomNetworking();
         LayoutDashboard();
+    }
+
+    private void SubscribeToRoomNetworking()
+    {
+        if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+            return;
+
+        SecurityNetworkingService.Instance.Initialize();
+        SecurityNetworkingService.Instance.DeviceUpdateReceived += OnNetworkDeviceUpdateReceived;
+        SecurityNetworkingService.Instance.ConnectionStatusChanged += OnNetworkConnectionStatusChanged;
+        SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
+        Disposed += OnRoomsOverviewDisposed;
+    }
+
+    private void OnRoomsOverviewDisposed(object? sender, EventArgs e)
+    {
+        Disposed -= OnRoomsOverviewDisposed;
+        SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkDeviceUpdateReceived;
+        SecurityNetworkingService.Instance.ConnectionStatusChanged -= OnNetworkConnectionStatusChanged;
+        SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
+    }
+
+    private void OnNetworkDeviceUpdateReceived(DeviceUpdatePayload update)
+    {
+        UiThreadHelper.RunSafe(this, () =>
+        {
+            ApplyDeviceUpdateInMemory(update);
+            networkNotice = string.IsNullOrWhiteSpace(update.Message)
+                ? $"Device updated at {update.Timestamp:HH:mm:ss}"
+                : update.Message;
+            Invalidate(new Rectangle(0, 0, Width, 72));
+            ScheduleBackgroundReload();
+        });
+    }
+
+    private void OnNetworkConnectionStatusChanged(bool isConnected, string statusText)
+    {
+        UiThreadHelper.RunSafe(this, () =>
+        {
+            if (isConnected)
+                networkNotice = null;
+            Invalidate(new Rectangle(0, 0, Width, 72));
+        });
+    }
+
+    private void OnNetworkConnectionErrorOccurred(NetworkErrorInfo error)
+    {
+        UiThreadHelper.RunSafe(this, () =>
+        {
+            networkNotice = $"{error.Context}: {error.Message}";
+            Invalidate(new Rectangle(0, 0, Width, 72));
+        });
+    }
+
+    private void ApplyDeviceUpdateInMemory(DeviceUpdatePayload update)
+    {
+        if (update.DeviceId is not int targetDeviceId || deviceList.Count == 0)
+            return;
+
+        int deviceIndex = deviceList.FindIndex(item => item.DeviceId == targetDeviceId);
+        if (deviceIndex < 0)
+            return;
+
+        DeviceRecord current = deviceList[deviceIndex];
+        bool nextIsOn = update.IsOn ?? current.IsOn;
+        bool nextIsOnline = update.IsOnline ?? current.IsOnline;
+
+        if (nextIsOn == current.IsOn && nextIsOnline == current.IsOnline)
+            return;
+
+        deviceList[deviceIndex] = current with { IsOn = nextIsOn, IsOnline = nextIsOnline };
+        devices = deviceList.ToLookup(device => device.Room.RoomId);
+
+        int roomId = current.Room.RoomId;
+        int roomIndex = rooms.FindIndex(room => room.Id == roomId);
+        if (roomIndex >= 0)
+        {
+            var roomDevices = devices[roomId].ToArray();
+            rooms[roomIndex] = rooms[roomIndex] with
+            {
+                Devices = roomDevices.Length,
+                Online = roomDevices.Count(device => device.IsOnline),
+                PoweredOn = roomDevices.Count(device => device.IsOn)
+            };
+        }
+
+        statusDonut.SetCounts(rooms.Sum(room => room.PoweredOn), rooms.Sum(room => room.Devices - room.PoweredOn));
+        RenderCards();
+    }
+
+    private void ScheduleBackgroundReload()
+    {
+        if (!UserSession.IsLoggedIn || IsDisposed || Disposing)
+            return;
+
+        if (Interlocked.Exchange(ref pendingNetworkReload, 1) != 0)
+        {
+            Interlocked.Exchange(ref networkReloadQueued, 1);
+            return;
+        }
+
+        int userId = UserSession.UserID;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var loadedRooms = RoomRepository.LoadRooms();
+                var loadedDevices = DeviceRepository.LoadDevices();
+
+                UiThreadHelper.RunSafe(this, () =>
+                {
+                    if (UserSession.UserID == userId)
+                        ApplyLoadedRooms(loadedRooms, loadedDevices);
+                });
+            }
+            catch (SqlException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Background room sync failed: {ex.Message}");
+            }
+            catch (InvalidOperationException)
+            {
+                // Signed-in user session changed while reloading.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref pendingNetworkReload, 0);
+                if (Interlocked.Exchange(ref networkReloadQueued, 0) != 0 &&
+                    !IsDisposed && !Disposing && UserSession.UserID == userId)
+                {
+                    ScheduleBackgroundReload();
+                }
+            }
+        });
+    }
+
+    private void ApplyLoadedRooms(List<RoomSummary> loadedRooms, List<DeviceRecord> loadedDevices)
+    {
+        refreshing = true;
+        loadFailed = false;
+        try
+        {
+            string? previousType = typeFilter.SelectedIndex > 0 ? typeFilter.SelectedItem as string : null;
+            rooms = loadedRooms;
+            deviceList = loadedDevices;
+            devices = deviceList.ToLookup(device => device.Room.RoomId);
+
+            typeFilter.Items.Clear();
+            typeFilter.Items.Add("All room types");
+            string[] types = rooms.Select(room => room.Type).Distinct(StringComparer.CurrentCultureIgnoreCase)
+                .OrderBy(type => type, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            typeFilter.Items.AddRange(types.Cast<object>().ToArray());
+            typeFilter.SelectedIndex = Array.FindIndex(types,
+                type => string.Equals(type, previousType, StringComparison.CurrentCultureIgnoreCase)) + 1;
+        }
+        finally
+        {
+            refreshing = false;
+        }
+
+        addButton.Enabled = UserSession.IsLoggedIn && !loadFailed;
+        energyChart.SetRows(rooms.Select(room => (room.Name, (double)room.EnergyKwh)).ToArray());
+        statusDonut.SetCounts(rooms.Sum(room => room.PoweredOn), rooms.Sum(room => room.Devices - room.PoweredOn));
+        RenderCards();
     }
 
     protected override void OnLoad(EventArgs e)
@@ -90,8 +258,8 @@ public partial class RoomsOverviewControl : UserControl
         {
             string? previousType = typeFilter.SelectedIndex > 0 ? typeFilter.SelectedItem as string : null;
             rooms = UserSession.IsLoggedIn ? RoomRepository.LoadRooms() : [];
-            devices = (UserSession.IsLoggedIn ? DeviceRepository.LoadDevices() : [])
-                .ToLookup(device => device.Room.RoomId);
+            deviceList = UserSession.IsLoggedIn ? DeviceRepository.LoadDevices() : [];
+            devices = deviceList.ToLookup(device => device.Room.RoomId);
             typeFilter.Items.Clear();
             typeFilter.Items.Add("All room types");
             string[] types = rooms.Select(room => room.Type).Distinct(StringComparer.CurrentCultureIgnoreCase)
@@ -104,6 +272,7 @@ public partial class RoomsOverviewControl : UserControl
         {
             loadFailed = true;
             rooms = [];
+            deviceList = [];
             devices = Array.Empty<DeviceRecord>().ToLookup(device => device.Room.RoomId);
             ShowDatabaseError("Could not load rooms.", ex);
         }
@@ -263,13 +432,33 @@ public partial class RoomsOverviewControl : UserControl
         }
         try
         {
-            RoomRepository.SetPower(roomId, online.Select(device => device.DeviceId),
-                online.Any(device => !device.IsOn));
+            bool targetState = online.Any(device => !device.IsOn);
+            RoomRepository.SetPower(roomId, online.Select(device => device.DeviceId), targetState);
             ReloadRooms();
+            _ = PublishRoomDeviceUpdatesAsync(roomId, online, targetState);
         }
         catch (SqlException ex)
         {
             ShowDatabaseError("Could not update device power.", ex);
+        }
+    }
+
+    private static async Task PublishRoomDeviceUpdatesAsync(int roomId, DeviceRecord[] devicesToPublish, bool isOn)
+    {
+        if (!SecurityNetworkingService.Instance.IsConnected)
+            return;
+
+        foreach (DeviceRecord device in devicesToPublish)
+        {
+            await SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
+                device.DeviceId,
+                roomId,
+                device.Name,
+                isOn,
+                device.IsOnline,
+                action: isOn ? "TURN_ON" : "TURN_OFF",
+                message: $"{device.Name} in {device.Room.Name} turned {(isOn ? "ON" : "OFF")}.")
+                .ConfigureAwait(false);
         }
     }
 
@@ -336,7 +525,12 @@ public partial class RoomsOverviewControl : UserControl
         TextRenderer.DrawText(e.Graphics, "Rooms Overview", RoomsTheme.Title,
             new Rectangle(16, y + 8, Math.Max(0, Width - 190), 32), Color.White,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-        TextRenderer.DrawText(e.Graphics, "Manage your rooms, view devices, and monitor energy consumption.", RoomsTheme.Subtitle,
+        string liveState = SecurityNetworkingService.Instance.IsConnected
+            ? (string.IsNullOrWhiteSpace(networkNotice) ? "Live sync connected" : networkNotice)
+            : "Server offline (Local DB)";
+        TextRenderer.DrawText(e.Graphics,
+            $"Manage your rooms, view devices, and monitor energy consumption. · {liveState}",
+            RoomsTheme.Subtitle,
             new Rectangle(18, y + 40, Math.Max(0, Width - 190), 22), RoomsTheme.Muted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
     }

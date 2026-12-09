@@ -9,6 +9,11 @@ internal sealed class RoomDetailsForm : Form
     private readonly ListView rows = new();
     private readonly Button close = new();
     private readonly Button confirm = new();
+    private readonly int? watchedRoomId;
+    private readonly string? watchedRoomName;
+    private readonly string? watchedRoomType;
+    private readonly List<DeviceRecord>? watchedDevices;
+    private readonly bool subscribedToDeviceUpdates;
 
     private RoomDetailsForm(string title, string description)
     {
@@ -46,18 +51,87 @@ internal sealed class RoomDetailsForm : Form
     }
 
     internal RoomDetailsForm(RoomSummary room, IReadOnlyList<DeviceRecord> devices)
-        : this("Room Details", $"\"{room.Name}\" — {room.Type}\n" +
-            $"{devices.Count} devices · {devices.Count(device => device.IsOnline)} online · " +
-            $"{devices.Count(device => device.IsOn)} powered on")
+        : this("Room Details", BuildRoomSummaryText(room.Name, room.Type, devices))
     {
+        watchedRoomId = room.Id;
+        watchedRoomName = room.Name;
+        watchedRoomType = room.Type;
+        watchedDevices = devices.ToList();
+
         rows.Columns.Add("Device", 250);
         rows.Columns.Add("Type", 160);
         rows.Columns.Add("Connection", 120);
         rows.Columns.Add("Availability", 100);
         rows.Columns.Add("Power", 90);
-        rows.Items.AddRange(devices.Select(device => new ListViewItem(
+        rows.Items.AddRange(watchedDevices.Select(device => new ListViewItem(
             [device.Name, device.Type, device.Connection, device.IsOnline ? "Online" : "Offline",
-                device.IsOn ? "On" : "Off"])).ToArray());
+                device.IsOn ? "On" : "Off"])
+        {
+            Tag = device.DeviceId
+        }).ToArray());
+
+        SecurityNetworkingService.Instance.DeviceUpdateReceived += OnDeviceUpdateReceived;
+        subscribedToDeviceUpdates = true;
+        Disposed += OnDetailsFormDisposed;
+    }
+
+    private void OnDetailsFormDisposed(object? sender, EventArgs e)
+    {
+        Disposed -= OnDetailsFormDisposed;
+        if (subscribedToDeviceUpdates)
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnDeviceUpdateReceived;
+    }
+
+    private static string BuildRoomSummaryText(string name, string type, IReadOnlyList<DeviceRecord> devices) =>
+        $"\"{name}\" — {type}\n" +
+        $"{devices.Count} devices · {devices.Count(device => device.IsOnline)} online · " +
+        $"{devices.Count(device => device.IsOn)} powered on";
+
+    private void OnDeviceUpdateReceived(DeviceUpdatePayload update)
+    {
+        UiThreadHelper.RunSafe(this, () => ApplyLiveDeviceUpdate(update));
+    }
+
+    private void ApplyLiveDeviceUpdate(DeviceUpdatePayload update)
+    {
+        if (watchedDevices == null || update.DeviceId is not int targetDeviceId)
+            return;
+
+        if (watchedRoomId.HasValue && update.RoomId.HasValue && update.RoomId.Value != watchedRoomId.Value)
+            return;
+
+        int index = watchedDevices.FindIndex(device => device.DeviceId == targetDeviceId);
+        if (index < 0)
+            return;
+
+        DeviceRecord current = watchedDevices[index];
+        bool nextIsOn = update.IsOn ?? current.IsOn;
+        bool nextIsOnline = update.IsOnline ?? current.IsOnline;
+        DeviceRecord updated = current with { IsOn = nextIsOn, IsOnline = nextIsOnline };
+        watchedDevices[index] = updated;
+
+        foreach (ListViewItem item in rows.Items)
+        {
+            if (item.Tag is int id && id == targetDeviceId)
+            {
+                if (item.SubItems.Count >= 5)
+                {
+                    item.SubItems[3].Text = updated.IsOnline ? "Online" : "Offline";
+                    item.SubItems[4].Text = updated.IsOn ? "On" : "Off";
+                }
+                break;
+            }
+        }
+
+        if (watchedRoomName != null && watchedRoomType != null)
+            heading.Text = BuildRoomSummaryText(watchedRoomName, watchedRoomType, watchedDevices);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (subscribedToDeviceUpdates)
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnDeviceUpdateReceived;
+        base.OnFormClosed(e);
     }
 
     internal RoomDetailsForm(RoomDeletePreview preview)
