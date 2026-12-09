@@ -271,6 +271,7 @@ namespace Smarthome_.net9
                 if (!IsDisposed && !Disposing)
                 {
                     SetDashboardRefreshingButtons(false);
+                    _ = RefreshHomeDevicesAfterNetworkUpdateAsync();
                 }
             }
         }
@@ -282,6 +283,7 @@ namespace Smarthome_.net9
             if (Visible && !IsDisposed && UserSession.IsLoggedIn)
             {
                 UpdateAutoRefreshTimerState();
+                _ = RefreshHomeDevicesAfterNetworkUpdateAsync();
             }
             else
             {

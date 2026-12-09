@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.IO;
@@ -112,7 +112,7 @@ namespace WinFormsApp2.Forms
         // LOGIN
         // ==========================================
 
-        private void btnLogin_Click(
+        private async void btnLogin_Click(
             object sender,
             EventArgs e)
         {
@@ -130,6 +130,11 @@ namespace WinFormsApp2.Forms
                 return;
             }
 
+            btnLogin.Enabled = false;
+            txtPassword.Clear();
+            using var loginCancellation = new CancellationTokenSource();
+            FormClosingEventHandler cancelLogin = (_, _) => loginCancellation.Cancel();
+            FormClosing += cancelLogin;
             try
             {
                 using DataTable users =
@@ -184,10 +189,30 @@ namespace WinFormsApp2.Forms
                     user["Email"].ToString() ?? ""
                 );
 
-                this.Hide();
-
                 try
                 {
+                    var network = NetworkManager.Instance;
+                    try
+                    {
+                        await network.DisconnectAsync();
+                        await network.ConnectAsync("127.0.0.1", 5000, loginCancellation.Token);
+                        Task authentication = network.AuthenticateAsync(password, loginCancellation.Token);
+                        password = string.Empty;
+                        await authentication;
+                    }
+                    catch (Exception) when (!loginCancellation.IsCancellationRequested)
+                    {
+                        MessageBox.Show(this,
+                            "Smart Home Server authentication is unavailable. You can use local features and retry from Network Connection.",
+                            "Server Authentication", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    finally
+                    {
+                        password = string.Empty;
+                    }
+
+                    loginCancellation.Token.ThrowIfCancellationRequested();
+                    Hide();
                     using (main dashboard = new main())
                     {
                         dashboard.ShowDialog();
@@ -195,18 +220,26 @@ namespace WinFormsApp2.Forms
                 }
                 finally
                 {
+                    await NetworkManager.Instance.DisconnectAsync();
                     UserSession.Logout();
 
-                    txtPassword.Clear();
-
-                    this.Show();
+                    if (!IsDisposed)
+                        Show();
                 }
             }
-            catch (Exception ex)
+            catch (Exception) when (loginCancellation.IsCancellationRequested)
             {
-                MessageBox.Show(
-                    "Login failed: " + ex.Message
-                );
+            }
+            catch (Exception ex) when (!loginCancellation.IsCancellationRequested)
+            {
+                MessageBox.Show("Login failed: " + ex.Message);
+            }
+            finally
+            {
+                password = string.Empty;
+                FormClosing -= cancelLogin;
+                if (!IsDisposed)
+                    btnLogin.Enabled = true;
             }
         }
 

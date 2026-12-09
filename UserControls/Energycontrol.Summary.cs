@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,8 +10,10 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private void LoadMonthlySummary()
+        private async Task LoadMonthlySummaryAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             ResetMonthlySummary();
 
             if (!UserSession.IsLoggedIn)
@@ -32,7 +34,7 @@ namespace SmartHome
                     thisMonthStart.AddMonths(1);
 
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT
 
@@ -60,7 +62,7 @@ namespace SmartHome
                         AND E.ReadingTime >= @LastMonth
                         AND E.ReadingTime < @NextMonth",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID",
                         UserSession.UserID),
 
@@ -76,6 +78,9 @@ namespace SmartHome
                         "@NextMonth",
                         nextMonthStart)
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                     return;
@@ -145,7 +150,7 @@ namespace SmartHome
                         Color.Silver;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ResetMonthlySummary();
 

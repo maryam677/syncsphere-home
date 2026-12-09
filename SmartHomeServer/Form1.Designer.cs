@@ -163,7 +163,7 @@
             // 
             // pnlClients
             // 
-            pnlClients.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            pnlClients.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             pnlClients.BackColor = Color.FromArgb(20, 27, 59);
             pnlClients.Controls.Add(lstClients);
             pnlClients.Controls.Add(lblClientCount);
@@ -230,6 +230,7 @@
             // 
             // rtbServerLog
             // 
+            rtbServerLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             rtbServerLog.BackColor = Color.FromArgb(10, 15, 38);
             rtbServerLog.BorderStyle = BorderStyle.None;
             rtbServerLog.Font = new Font("Consolas", 10.2F, FontStyle.Regular, GraphicsUnit.Point, 0);

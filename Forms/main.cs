@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -34,6 +34,7 @@ namespace WinFormsApp2
         private EnergyConsumptionSimulator? energySimulator;
         private Task? backgroundShutdown;
         private int pendingEnergyRefresh;
+        private Button? selectedNavigation;
 
 
         // ==========================================
@@ -43,6 +44,7 @@ namespace WinFormsApp2
         public main()
         {
             InitializeComponent();
+            DoubleBuffered = true;
             ConfigureShellLayout();
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this);
             Disposed += (_, _) =>
@@ -70,6 +72,7 @@ namespace WinFormsApp2
             home.Dock = DockStyle.Fill;
 
             pnlMainArea.Controls.Add(home);
+            SelectNavigation(btnHome);
         }
 
         private void ConfigureShellLayout()
@@ -121,6 +124,7 @@ namespace WinFormsApp2
             }
 
             pnlHeader.Resize += (_, _) => AlignHeader();
+            lblConnection.TextChanged += (_, _) => AlignHeader();
             pnlSidebar.Resize += (_, _) => AlignNavigation();
             Load += (_, _) =>
             {
@@ -140,7 +144,7 @@ namespace WinFormsApp2
         {
             base.OnShown(e);
             InitializeNotificationBadge();
-            _ = InitializeNetworkConnectionAsync();
+            InitializeNetworkConnection();
             InitializeAutomationEngine();
             if (pnlMainArea.Controls.Cast<Control>().FirstOrDefault() is Smarthome_.net9.dashboard activeHome)
             {
@@ -373,19 +377,26 @@ namespace WinFormsApp2
 
         private void ClearMainArea()
         {
-            pnlMainArea.SuspendLayout();
+            while (pnlMainArea.Controls.Count > 0)
+            {
+                Control previous = pnlMainArea.Controls[0];
+                pnlMainArea.Controls.RemoveAt(0);
+                previous.Dispose();
+            }
+        }
 
+        private void ShowMainPage(Control page, Button? navigation = null, DockStyle dock = DockStyle.Fill)
+        {
+            pnlMainArea.SuspendLayout();
             try
             {
-                while (pnlMainArea.Controls.Count > 0)
-                {
-                    Control control =
-                        pnlMainArea.Controls[0];
-
-                    pnlMainArea.Controls.Remove(control);
-
-                    control.Dispose();
-                }
+                ClearMainArea();
+                pnlMainArea.AutoScrollPosition = Point.Empty;
+                page.Dock = dock;
+                pnlMainArea.Controls.Add(page);
+                pnlProfileMenu.Hide();
+                pnlNotificationsMenu.Hide();
+                SelectNavigation(navigation);
             }
             finally
             {
@@ -393,6 +404,21 @@ namespace WinFormsApp2
             }
         }
 
+        private void SelectNavigation(Button? button)
+        {
+            if (SystemInformation.HighContrast)
+                return;
+
+            if (selectedNavigation is not null)
+                selectedNavigation.BackColor = Color.Transparent;
+
+            selectedNavigation = button;
+            if (button is null)
+                return;
+
+            button.UseVisualStyleBackColor = false;
+            button.BackColor = Color.FromArgb(67, 42, 110);
+        }
 
         // ==========================================
         // AUTOMATION PAGE
@@ -402,19 +428,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            auth page = new auth();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.None;
-
-            page.Location = new Point(0, 0);
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new auth(), btnautomation);
         }
 
 
@@ -486,16 +500,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            ProfileControl page =
-                new ProfileControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
+            ShowMainPage(new ProfileControl());
         }
 
 
@@ -507,18 +512,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            AccountSettingsControl page =
-                new AccountSettingsControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlProfileMenu.BringToFront();
+            ShowMainPage(new AccountSettingsControl());
         }
 
 
@@ -641,18 +635,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            NotificationsControl page =
-                new NotificationsControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlNotificationsMenu.Visible = false;
-
-            pnlProfileMenu.Visible = false;
+            ShowMainPage(new NotificationsControl());
         }
 
 
@@ -664,18 +647,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            RoomsOverviewControl page =
-                new RoomsOverviewControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new RoomsOverviewControl(), btnRooms);
         }
 
 
@@ -687,17 +659,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            SecurityUserControl page = new SecurityUserControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new SecurityUserControl(), btnsecurity);
         }
 
 
@@ -709,18 +671,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            DevicesControl page =
-                new DevicesControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new DevicesControl(), btnDevices);
         }
 
 
@@ -732,18 +683,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            SmartHome.Energycontrol page =
-                new SmartHome.Energycontrol();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new SmartHome.Energycontrol(), btnenergy);
         }
 
 
@@ -755,18 +695,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            Smarthome_.net9.dashboard page =
-                new Smarthome_.net9.dashboard();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Fill;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new Smarthome_.net9.dashboard(), btnHome);
         }
 
 
@@ -778,20 +707,7 @@ namespace WinFormsApp2
             object sender,
             EventArgs e)
         {
-            LightingDashboardUserControl page =
-                new LightingDashboardUserControl();
-
-            ClearMainArea();
-
-            page.Dock = DockStyle.Top;
-
-            page.Height = 1450;
-
-            pnlMainArea.Controls.Add(page);
-
-            pnlProfileMenu.Visible = false;
-
-            pnlNotificationsMenu.Visible = false;
+            ShowMainPage(new LightingDashboardUserControl { Height = 1450 }, btnlight, DockStyle.Top);
         }
         // ==========================================
         // TCP NETWORK CLIENT INTEGRATION
@@ -800,7 +716,7 @@ namespace WinFormsApp2
         private ToolTip? networkStatusToolTip;
         private SecurityAlarmPopup? globalAlertPopup;
 
-        private async Task InitializeNetworkConnectionAsync()
+        private void InitializeNetworkConnection()
         {
             SecurityNetworkingService.Instance.Initialize();
 
@@ -825,24 +741,7 @@ namespace WinFormsApp2
             lblConnection.Click -= LblConnection_Click;
             lblConnection.Click += LblConnection_Click;
 
-            UpdateConnectionLabel(NetworkManager.Instance.IsConnected);
-
-            if (!UserSession.IsLoggedIn || NetworkManager.Instance.IsConnected)
-                return;
-
-            try
-            {
-                await NetworkManager.Instance.ConnectAsync("127.0.0.1", 5000);
-            }
-            catch (Exception ex)
-            {
-                // Keep UI responsive even if the server is currently offline
-                System.Diagnostics.Debug.WriteLine($"Initial TCP connection skipped: {ex.Message}");
-                SecurityNetworkingService.Instance.ReportConnectionError(
-                    "Initial Connection",
-                    $"Server unreachable ({ex.Message}). Running in local database mode.");
-                UpdateConnectionLabel(false);
-            }
+            UpdateConnectionLabel();
         }
 
         private void LblConnection_Click(object? sender, EventArgs e)
@@ -862,7 +761,7 @@ namespace WinFormsApp2
 
         private void OnNetworkStatusChanged(bool isConnected, string statusText)
         {
-            UiThreadHelper.RunSafe(this, () => UpdateConnectionLabel(isConnected));
+            UiThreadHelper.RunSafe(this, UpdateConnectionLabel);
         }
 
         private void OnNetworkSecurityAlertReceived(SecurityAlertPayload alert)
@@ -918,21 +817,23 @@ namespace WinFormsApp2
             });
         }
 
-        private void UpdateConnectionLabel(bool isConnected)
+        private void UpdateConnectionLabel()
         {
             if (IsDisposed || lblConnection.IsDisposed)
                 return;
 
-            lblConnection.Text = isConnected ? "● Connected" : "● Disconnected";
-            lblConnection.ForeColor = isConnected
-                ? Color.FromArgb(49, 227, 128)
-                : Color.FromArgb(235, 87, 87);
+            var client = NetworkManager.Instance.Client;
+            bool isConnected = client.IsConnected;
+            lblConnection.Text = client.IsAuthenticated ? "● Authenticated" :
+                isConnected ? "● TCP only" : "● Disconnected";
+            lblConnection.ForeColor = client.IsAuthenticated ? Color.FromArgb(49, 227, 128) :
+                isConnected ? Color.Gold : Color.FromArgb(235, 87, 87);
 
             if (networkStatusToolTip != null)
             {
                 string? lastError = SecurityNetworkingService.Instance.LastConnectionError;
                 string tip = isConnected
-                    ? $"Connected to {NetworkManager.Instance.Client.CurrentServerIP}:{NetworkManager.Instance.Client.CurrentPort} · Click to open Network Connection"
+                    ? $"{client.ConnectionStatus} at {client.CurrentServerIP}:{client.CurrentPort} · Click to manage connection"
                     : string.IsNullOrWhiteSpace(lastError)
                         ? "Disconnected · Click to connect to Smart Home Server"
                         : $"Disconnected ({lastError}) · Click to reconnect";

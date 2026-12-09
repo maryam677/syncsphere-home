@@ -1,4 +1,3 @@
-﻿using System;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -17,10 +16,13 @@ namespace WinFormsApp2.Forms
         private TextBox txtMessage;
         private Button btnSend;
         private Button btnPing;
+        private CancellationTokenSource? connectionAttempt;
 
         public NetworkConnectionForm()
         {
             InitializeCustomUI();
+            DoubleBuffered = true;
+            WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this);
             SubscribeToServiceEvents();
             SyncInitialState();
         }
@@ -28,13 +30,13 @@ namespace WinFormsApp2.Forms
         private void InitializeCustomUI()
         {
             this.Text = "Network Connection";
-            this.Size = new Size(760, 560);
+            this.ClientSize = new Size(745, 530);
+            this.MinimumSize = SizeFromClientSize(ClientSize);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.FromArgb(10, 15, 38);
             this.ForeColor = Color.White;
             this.Font = new Font("Segoe UI", 10F, FontStyle.Regular);
-            this.FormBorderStyle = FormBorderStyle.FixedSingle;
-            this.MaximizeBox = false;
+            this.FormBorderStyle = FormBorderStyle.Sizable;
 
             Label lblTitle = new Label
             {
@@ -58,7 +60,8 @@ namespace WinFormsApp2.Forms
             {
                 BackColor = Color.FromArgb(20, 27, 59),
                 Location = new Point(25, 85),
-                Size = new Size(695, 115)
+                Size = new Size(695, 115),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
             Label lblIpTitle = new Label
@@ -168,7 +171,8 @@ namespace WinFormsApp2.Forms
             {
                 BackColor = Color.FromArgb(20, 27, 59),
                 Location = new Point(25, 215),
-                Size = new Size(695, 290)
+                Size = new Size(695, 290),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
 
             Label lblLogTitle = new Label
@@ -190,6 +194,7 @@ namespace WinFormsApp2.Forms
                 Font = new Font("Consolas", 9.5F),
                 Location = new Point(18, 42),
                 Size = new Size(658, 185),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 ReadOnly = true
             };
 
@@ -203,7 +208,8 @@ namespace WinFormsApp2.Forms
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Segoe UI", 10.5F),
                 Location = new Point(18, 240),
-                Size = new Size(540, 30)
+                Size = new Size(540, 30),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
             };
             txtMessage.KeyDown += (s, e) =>
             {
@@ -224,6 +230,7 @@ namespace WinFormsApp2.Forms
                 Font = new Font("Segoe UI", 10F, FontStyle.Bold),
                 Location = new Point(568, 239),
                 Size = new Size(108, 32),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 Enabled = false,
                 Cursor = Cursors.Hand
             };
@@ -249,7 +256,7 @@ namespace WinFormsApp2.Forms
             bool connected = TcpClientService.Instance.IsConnected;
             txtServerIP.Text = TcpClientService.Instance.CurrentServerIP;
             txtPort.Text = TcpClientService.Instance.CurrentPort.ToString();
-            UpdateConnectionUI(connected, connected ? "Connected" : "Disconnected");
+            UpdateConnectionUI();
 
             if (!connected)
                 AppendLog("Waiting for connection...");
@@ -270,20 +277,85 @@ namespace WinFormsApp2.Forms
                 return;
             }
 
-            btnConnect.Enabled = false;
+            if (connectionAttempt != null)
+                return;
+
+            using var attempt = new CancellationTokenSource();
+            connectionAttempt = attempt;
+            UpdateConnectionUI();
             try
             {
-                await TcpClientService.Instance.ConnectAsync(ip, port);
+                var network = NetworkManager.Instance;
+                if (!network.IsConnected)
+                    await network.ConnectAsync(ip, port, attempt.Token);
+
+                attempt.Token.ThrowIfCancellationRequested();
+                if (CanAuthenticate())
+                {
+                    using var prompt = new Form
+                    {
+                        Text = "Authenticate Smart Home Server",
+                        ClientSize = new Size(380, 125),
+                        StartPosition = FormStartPosition.CenterParent,
+                        FormBorderStyle = FormBorderStyle.FixedDialog,
+                        MaximizeBox = false,
+                        MinimizeBox = false,
+                        ShowInTaskbar = false
+                    };
+                    var account = new Label { Text = UserSession.Email, Bounds = new Rectangle(12, 14, 356, 22) };
+                    var password = new TextBox
+                    {
+                        UseSystemPasswordChar = true,
+                        AccessibleName = "Account password",
+                        PlaceholderText = "Account password",
+                        Bounds = new Rectangle(12, 42, 356, 24)
+                    };
+                    var signIn = new Button
+                    {
+                        Text = "Sign in", DialogResult = DialogResult.OK, Bounds = new Rectangle(198, 82, 80, 28)
+                    };
+                    var cancel = new Button
+                    {
+                        Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(288, 82, 80, 28)
+                    };
+                    prompt.Controls.AddRange(new Control[] { account, password, signIn, cancel });
+                    prompt.ActiveControl = password;
+                    prompt.AcceptButton = signIn;
+                    prompt.CancelButton = cancel;
+                    if (prompt.ShowDialog(this) == DialogResult.OK)
+                    {
+                        Task authentication;
+                        try
+                        {
+                            authentication = network.AuthenticateAsync(password.Text, attempt.Token);
+                        }
+                        finally
+                        {
+                            password.Clear();
+                        }
+
+                        await authentication;
+                    }
+                }
             }
-            catch (Exception ex)
+            catch (Exception) when (attempt.IsCancellationRequested)
             {
-                btnConnect.Enabled = true;
-                MessageBox.Show($"Could not connect to server:\n{ex.Message}", "Connection Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex) when (!attempt.IsCancellationRequested)
+            {
+                MessageBox.Show(this, ex.Message, "Network Connection", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                connectionAttempt = null;
+                if (!IsDisposed)
+                    UpdateConnectionUI();
             }
         }
 
         private async void BtnDisconnect_Click(object? sender, EventArgs e)
         {
+            connectionAttempt?.Cancel();
             await TcpClientService.Instance.DisconnectAsync();
         }
 
@@ -335,30 +407,35 @@ namespace WinFormsApp2.Forms
             }
         }
 
-        private void OnConnectionStatusChanged(bool isConnected, string statusText)
+        private bool CanAuthenticate()
         {
-            if (this.IsDisposed) return;
-
-            if (this.InvokeRequired)
-                this.BeginInvoke(new Action(() => UpdateConnectionUI(isConnected, statusText)));
-            else
-                UpdateConnectionUI(isConnected, statusText);
+            var client = TcpClientService.Instance;
+            return UserSession.IsLoggedIn && client.IsConnected && !client.IsAuthenticated &&
+                TcpClientService.IsLoopbackAddress(client.CurrentServerIP);
         }
 
-        private void UpdateConnectionUI(bool isConnected, string statusText)
+        private void OnConnectionStatusChanged(bool isConnected, string statusText)
         {
-            lblConnectionStatus.Text = $"● {statusText}";
-            lblConnectionStatus.ForeColor = isConnected
-                ? Color.FromArgb(49, 227, 128)
-                : Color.FromArgb(235, 87, 87);
+            UiThreadHelper.RunSafe(this, UpdateConnectionUI);
+        }
 
-            btnConnect.Enabled = !isConnected;
-            txtServerIP.Enabled = !isConnected;
-            txtPort.Enabled = !isConnected;
+        private void UpdateConnectionUI()
+        {
+            var client = TcpClientService.Instance;
+            bool connected = client.IsConnected;
+            bool canAuthenticate = CanAuthenticate();
+            lblConnectionStatus.Text = $"? {client.ConnectionStatus}";
+            lblConnectionStatus.ForeColor = client.IsAuthenticated ? Color.FromArgb(49, 227, 128) :
+                connected ? Color.Gold : Color.FromArgb(235, 87, 87);
 
-            btnDisconnect.Enabled = isConnected;
-            btnSend.Enabled = isConnected;
-            btnPing.Enabled = isConnected;
+            btnConnect.Text = canAuthenticate ? "Sign in" : "Connect";
+            btnConnect.Enabled = connectionAttempt == null && (!connected || canAuthenticate);
+            txtServerIP.Enabled = !connected && connectionAttempt == null;
+            txtPort.Enabled = txtServerIP.Enabled;
+
+            btnDisconnect.Enabled = connected || connectionAttempt != null;
+            btnSend.Enabled = connected;
+            btnPing.Enabled = connected;
         }
 
         private void OnLogAdded(string message)
@@ -380,6 +457,7 @@ namespace WinFormsApp2.Forms
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            connectionAttempt?.Cancel();
             TcpClientService.Instance.ConnectionStatusChanged -= OnConnectionStatusChanged;
             TcpClientService.Instance.LogAdded -= OnLogAdded;
             base.OnFormClosing(e);

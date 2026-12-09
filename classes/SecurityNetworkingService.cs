@@ -79,15 +79,13 @@ namespace WinFormsApp2.classes
 
         public static SecurityNetworkingService Instance => _instance.Value;
 
-        private const int MaxOutboundRequestHistory = 200;
         private const int MaxLiveNotifications = 30;
 
         private readonly object _lifecycleLock = new();
         private readonly object _stateLock = new();
         private readonly SemaphoreSlim _incomingLock = new(1, 1);
 
-        private readonly Queue<string> _outboundRequestQueue = new();
-        private readonly HashSet<string> _outboundRequestIds = new(StringComparer.OrdinalIgnoreCase);
+        private Task _incomingTail = Task.CompletedTask;
         private readonly List<NetworkNotificationEntry> _recentNotifications = new();
 
         private bool _initialized;
@@ -103,7 +101,7 @@ namespace WinFormsApp2.classes
             }
         }
 
-        public bool IsConnected => NetworkManager.Instance.IsConnected;
+        public bool IsConnected => NetworkManager.Instance.IsAuthenticated;
 
         public string ConnectionStatus
         {
@@ -152,7 +150,7 @@ namespace WinFormsApp2.classes
 
             lock (_stateLock)
             {
-                _connectionStatus = NetworkManager.Instance.IsConnected ? "Connected" : "Disconnected";
+                _connectionStatus = NetworkManager.Instance.Client.ConnectionStatus;
             }
         }
 
@@ -170,6 +168,8 @@ namespace WinFormsApp2.classes
                 NetworkManager.Instance.ConnectionStatusChanged -= OnConnectionStatusChanged;
                 NetworkManager.Instance.Client.LogAdded -= OnClientLogAdded;
 
+                lock (_stateLock)
+                    _recentNotifications.Clear();
                 _initialized = false;
             }
         }
@@ -243,7 +243,7 @@ namespace WinFormsApp2.classes
 
             if (!IsConnected)
             {
-                const string offlineMsg = "Server is disconnected. Security event was saved locally.";
+                const string offlineMsg = "Server authentication is required to publish security events.";
                 ReportConnectionError("Security Alert", offlineMsg);
                 return new NetworkSendResult(false, offlineMsg, requestId);
             }
@@ -265,8 +265,6 @@ namespace WinFormsApp2.classes
                 Timestamp = alert.EffectiveTimestamp.ToString("O")
             };
 
-            RememberOutboundRequestId(requestId);
-
             return await SendViaSharedClientAsync(message, "Security Alert", cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -285,7 +283,7 @@ namespace WinFormsApp2.classes
 
             if (!IsConnected)
             {
-                const string offlineMsg = "Server is disconnected. Device update was saved locally.";
+                const string offlineMsg = "Server authentication is required. Device update was saved locally.";
                 ReportConnectionError("Device Update", offlineMsg);
                 return new NetworkSendResult(false, offlineMsg, requestId);
             }
@@ -315,8 +313,6 @@ namespace WinFormsApp2.classes
                 Timestamp = DateTime.Now.ToString("O")
             };
 
-            RememberOutboundRequestId(requestId);
-
             return await SendViaSharedClientAsync(networkMessage, "Device Update", cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -330,7 +326,15 @@ namespace WinFormsApp2.classes
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                await NetworkManager.Instance.SendAsync(message).ConfigureAwait(false);
+                NetworkMessage reply = await NetworkManager.Instance.RequestAsync(message, cancellationToken).ConfigureAwait(false);
+                if (reply.Success != true)
+                {
+                    string error = reply.Message ?? "The server rejected the request.";
+                    ReportConnectionError(context, error);
+                    return new NetworkSendResult(false, error, message.RequestId);
+                }
+
+                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
 
                 lock (_stateLock)
                 {
@@ -339,9 +343,20 @@ namespace WinFormsApp2.classes
 
                 return new NetworkSendResult(true, null, message.RequestId);
             }
+            catch (TimeoutException ex)
+            {
+                ReportConnectionError(context, ex.Message);
+                return new NetworkSendResult(false, ex.Message, message.RequestId);
+            }
             catch (OperationCanceledException)
             {
                 string err = $"{context} send was cancelled.";
+                ReportConnectionError(context, err);
+                return new NetworkSendResult(false, err, message.RequestId);
+            }
+            catch (ObjectDisposedException)
+            {
+                string err = $"Connection closed while sending {context.ToLowerInvariant()}.";
                 ReportConnectionError(context, err);
                 return new NetworkSendResult(false, err, message.RequestId);
             }
@@ -363,12 +378,6 @@ namespace WinFormsApp2.classes
                 ReportConnectionError(context, err);
                 return new NetworkSendResult(false, err, message.RequestId);
             }
-            catch (ObjectDisposedException)
-            {
-                string err = $"Connection closed while sending {context.ToLowerInvariant()}.";
-                ReportConnectionError(context, err);
-                return new NetworkSendResult(false, err, message.RequestId);
-            }
             catch (Exception ex)
             {
                 string err = $"Unexpected network error while sending {context.ToLowerInvariant()}: {ex.Message}";
@@ -383,11 +392,18 @@ namespace WinFormsApp2.classes
 
         private void OnStructuredMessageReceived(NetworkMessage message)
         {
-            if (message == null)
+            if (message == null || !IsConnected || !UserSession.IsLoggedIn)
                 return;
 
-            // Offload so the TcpClientService receive loop is never blocked by DB or UI work.
-            _ = Task.Run(() => ProcessIncomingMessageAsync(message));
+            int userId = UserSession.UserID;
+            lock (_lifecycleLock)
+            {
+                _incomingTail = _incomingTail.ContinueWith(async _ =>
+                {
+                    if (IsInitialized && IsConnected && UserSession.UserID == userId)
+                        await ProcessIncomingMessageAsync(message).ConfigureAwait(false);
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+            }
         }
 
         /// <summary>
@@ -410,7 +426,7 @@ namespace WinFormsApp2.classes
                     case "SECURITY_ALERT":
                     case "SECURITY_EVENT":
                     case "ALERT":
-                        await HandleSecurityAlertAsync(message).ConfigureAwait(false);
+                        HandleSecurityAlert(message);
                         break;
 
                     case "BROADCAST":
@@ -419,7 +435,8 @@ namespace WinFormsApp2.classes
 
                     case "DEVICE_UPDATE":
                     case "DEVICE_STATUS":
-                        await HandleDeviceUpdateAsync(message).ConfigureAwait(false);
+                    case "LIGHTING_UPDATE":
+                        HandleDeviceUpdate(message);
                         break;
 
                     case "ERROR":
@@ -437,10 +454,8 @@ namespace WinFormsApp2.classes
             }
         }
 
-        private async Task HandleSecurityAlertAsync(NetworkMessage message)
+        private void HandleSecurityAlert(NetworkMessage message)
         {
-            bool isOwnEcho = IsOwnOutboundRequest(message.RequestId);
-
             string eventType = message.EventType
                 ?? message.GetExtraString("alertType", "event", "kind")
                 ?? InferSecurityEventType(message.Action, message.Status, message.Message ?? message.Content)
@@ -466,44 +481,12 @@ namespace WinFormsApp2.classes
             DateTime timestamp = message.ResolveTimestamp();
             int userId = UserSession.UserID;
 
-            bool persistedEvent = false;
-            bool persistedNotification = false;
-            bool suppressedBySettings = false;
-
-            await _incomingLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (!isOwnEcho && userId > 0)
-                {
-                    try
-                    {
-                        persistedEvent = SqlSecurityRepository.RecordNetworkAlert(
-                            userId,
-                            eventType,
-                            rawText,
-                            severity,
-                            zoneId,
-                            zoneName,
-                            deviceId,
-                            message.Status);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[SecurityNetworkingService] Failed to persist security alert: {ex.Message}");
-                    }
-
-                    persistedNotification = NotificationService.TryCreateNotification(
-                        userId,
-                        title,
-                        rawText,
-                        "Security",
-                        out suppressedBySettings);
-                }
-            }
-            finally
-            {
-                _incomingLock.Release();
-            }
+            bool persistedEvent = message.GetExtraBool("persistedToDatabase") == true;
+            bool persistedNotification = message.GetExtraBool("persistedToNotifications") == true;
+            if (!persistedEvent)
+                return;
+            if (persistedNotification)
+                NotificationService.NotifyNotificationsChanged(userId);
 
             var payload = new SecurityAlertPayload(
                 Title: title,
@@ -519,20 +502,6 @@ namespace WinFormsApp2.classes
                 RequestId: message.RequestId,
                 PersistedToDatabase: persistedEvent,
                 PersistedToNotifications: persistedNotification);
-
-            if (!isOwnEcho && !suppressedBySettings)
-            {
-                var notificationEntry = new NetworkNotificationEntry(
-                    title,
-                    rawText,
-                    "Security",
-                    timestamp,
-                    persistedNotification,
-                    "SECURITY_ALERT");
-
-                RecordLiveNotification(notificationEntry);
-                SafeInvoke(NetworkNotificationReceived, notificationEntry);
-            }
 
             SafeInvoke(SecurityAlertReceived, payload);
         }
@@ -572,7 +541,7 @@ namespace WinFormsApp2.classes
                         title,
                         text,
                         notificationType,
-                        out suppressedBySettings);
+                        out suppressedBySettings, timestamp);
                 }
             }
             finally
@@ -603,107 +572,20 @@ namespace WinFormsApp2.classes
             SafeInvoke(BroadcastReceived, payload);
         }
 
-        private async Task HandleDeviceUpdateAsync(NetworkMessage message)
+        private void HandleDeviceUpdate(NetworkMessage message)
         {
-            bool isOwnEcho = IsOwnOutboundRequest(message.RequestId);
+            if (message.GetExtraBool("persistedToDatabase") != true)
+                return;
 
-            int? deviceId = message.DeviceId ?? message.GetExtraInt("device_id", "id");
-            int? roomId = message.RoomId ?? message.GetExtraInt("room_id");
-            string? roomName = message.RoomName ?? message.GetExtraString("room", "room_name");
-            string? deviceName = message.DeviceName ?? message.GetExtraString("name", "device", "device_name");
-
-            bool? isOn = ResolveDevicePower(message);
-            bool? isOnline = ResolveDeviceOnline(message);
-            DateTime timestamp = message.ResolveTimestamp();
-
-            bool persistedDb = false;
-            bool persistedNotification = false;
-            bool suppressedBySettings = false;
-            bool stateChanged = true;
-            int userId = UserSession.UserID;
-
-            await _incomingLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (!isOwnEcho && userId > 0 && deviceId.HasValue && (isOn.HasValue || isOnline.HasValue))
-                {
-                    try
-                    {
-                        RemoteDeviceUpdateResult? dbResult = RoomRepository.ApplyRemoteDeviceUpdate(
-                            userId,
-                            deviceId.Value,
-                            isOn,
-                            isOnline);
-
-                        if (dbResult != null)
-                        {
-                            persistedDb = true;
-                            stateChanged = dbResult.Changed;
-                            roomId ??= dbResult.RoomId;
-                            if (string.IsNullOrWhiteSpace(roomName))
-                                roomName = dbResult.RoomName;
-                            if (string.IsNullOrWhiteSpace(deviceName))
-                                deviceName = dbResult.DeviceName;
-                            isOn ??= dbResult.IsOn;
-                            isOnline ??= dbResult.IsOnline;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[SecurityNetworkingService] Failed to apply remote device update: {ex.Message}");
-                    }
-                }
-
-                if (!isOwnEcho && userId > 0 && stateChanged)
-                {
-                    string notifTitle = BuildDeviceUpdateTitle(deviceName, isOn, isOnline);
-                    string notifMessage = BuildDeviceUpdateMessage(message, deviceId, deviceName, roomName, isOn, isOnline);
-
-                    persistedNotification = NotificationService.TryCreateNotification(
-                        userId,
-                        notifTitle,
-                        notifMessage,
-                        "Device",
-                        out suppressedBySettings);
-                }
-            }
-            finally
-            {
-                _incomingLock.Release();
-            }
-
-            string finalMessage = BuildDeviceUpdateMessage(message, deviceId, deviceName, roomName, isOn, isOnline);
+            bool notified = message.GetExtraBool("persistedToNotifications") == true;
+            if (notified)
+                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
 
             var payload = new DeviceUpdatePayload(
-                DeviceId: deviceId,
-                RoomId: roomId,
-                RoomName: roomName,
-                DeviceName: deviceName,
-                IsOn: isOn,
-                IsOnline: isOnline,
-                Action: message.Action,
-                Status: message.Status,
-                Message: finalMessage,
-                Timestamp: timestamp,
-                RequestId: message.RequestId,
-                PersistedToDatabase: persistedDb,
-                PersistedToNotifications: persistedNotification);
-
-            if (!isOwnEcho && stateChanged && !suppressedBySettings)
-            {
-                string notifTitle = BuildDeviceUpdateTitle(deviceName, isOn, isOnline);
-                var notificationEntry = new NetworkNotificationEntry(
-                    notifTitle,
-                    finalMessage,
-                    "Device",
-                    timestamp,
-                    persistedNotification,
-                    "DEVICE_UPDATE");
-
-                RecordLiveNotification(notificationEntry);
-                SafeInvoke(NetworkNotificationReceived, notificationEntry);
-            }
-
+                message.DeviceId, message.RoomId, message.RoomName, message.DeviceName,
+                ResolveDevicePower(message), ResolveDeviceOnline(message), message.Action, message.Status,
+                message.Message, message.ResolveTimestamp(), message.RequestId,
+                PersistedToDatabase: true, PersistedToNotifications: notified);
             SafeInvoke(DeviceUpdateReceived, payload);
         }
 
@@ -745,7 +627,7 @@ namespace WinFormsApp2.classes
                     _lastConnectionError = null;
             }
 
-            SafeInvoke(ConnectionStatusChanged, isConnected, normalizedStatus);
+            SafeInvoke(ConnectionStatusChanged, IsConnected, normalizedStatus);
         }
 
         private void OnClientLogAdded(string logLine)
@@ -766,36 +648,6 @@ namespace WinFormsApp2.classes
         // ==========================================
         // PARSING & HELPERS
         // ==========================================
-
-        private void RememberOutboundRequestId(string requestId)
-        {
-            if (string.IsNullOrWhiteSpace(requestId))
-                return;
-
-            lock (_stateLock)
-            {
-                if (_outboundRequestIds.Add(requestId))
-                {
-                    _outboundRequestQueue.Enqueue(requestId);
-                    while (_outboundRequestQueue.Count > MaxOutboundRequestHistory)
-                    {
-                        string oldest = _outboundRequestQueue.Dequeue();
-                        _outboundRequestIds.Remove(oldest);
-                    }
-                }
-            }
-        }
-
-        private bool IsOwnOutboundRequest(string? requestId)
-        {
-            if (string.IsNullOrWhiteSpace(requestId))
-                return false;
-
-            lock (_stateLock)
-            {
-                return _outboundRequestIds.Contains(requestId.Trim());
-            }
-        }
 
         private void RecordLiveNotification(NetworkNotificationEntry entry)
         {

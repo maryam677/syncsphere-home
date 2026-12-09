@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.ComponentModel;
 using System.Data;
@@ -13,12 +13,16 @@ namespace WinFormsApp2.UserControls
     public partial class NotificationsControl : UserControl
     {
         private bool showUnreadOnly = false;
+        private CancellationTokenSource? refreshLifetime;
+        private bool refreshRunning;
+        private bool refreshRequested;
+        private bool showRefreshErrors;
 
         private readonly Color unreadColor =
-            Color.FromArgb(41, 46, 92);
+            Color.FromArgb(42, 32, 75);
 
         private readonly Color readColor =
-            Color.FromArgb(32, 38, 77);
+            Color.FromArgb(29, 23, 53);
 
         private readonly Color purpleColor =
             Color.FromArgb(112, 72, 220);
@@ -36,11 +40,12 @@ namespace WinFormsApp2.UserControls
             if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
                 return;
 
+            refreshLifetime = new CancellationTokenSource();
             SubscribeToLiveNotifications();
 
             UpdateNetworkStatusSubtitle();
 
-            RefreshNotifications();
+            Load += (_, _) => RefreshNotifications();
         }
 
         private void SubscribeToLiveNotifications()
@@ -61,6 +66,10 @@ namespace WinFormsApp2.UserControls
             SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
             NotificationService.NotificationCreated -= OnLocalNotificationCreated;
             networkToolTip.Dispose();
+            var lifetime = refreshLifetime;
+            refreshLifetime = null;
+            lifetime?.Cancel();
+            lifetime?.Dispose();
         }
 
         private void OnNetworkNotificationReceived(NetworkNotificationEntry entry)
@@ -141,121 +150,112 @@ namespace WinFormsApp2.UserControls
         // Load Notifications
         // ==============================
 
-        private void RefreshNotifications(bool silentOnError = false)
+        private async void RefreshNotifications(bool silentOnError = false)
+        {
+            if (refreshLifetime is not { } lifetime || IsDisposed || Disposing)
+                return;
+
+            refreshRequested = true;
+            showRefreshErrors |= !silentOnError;
+            UpdateFilterAppearance();
+            if (refreshRunning)
+                return;
+
+            CancellationToken token = lifetime.Token;
+            refreshRunning = true;
+            try
+            {
+                while (refreshRequested && !token.IsCancellationRequested)
+                {
+                    refreshRequested = false;
+                    int userId = UserSession.UserID;
+                    try
+                    {
+                        using DataTable? rows = userId > 0 ? await DatabaseHelper.ExecuteQueryAsync(
+                            """
+                            SELECT NotificationID, Title, Message, NotificationType, IsRead, CreatedAt
+                            FROM dbo.Notifications
+                            WHERE UserID = @UserID
+                            ORDER BY CreatedAt DESC, NotificationID DESC
+                            """, token, new SqlParameter("@UserID", userId)) : null;
+
+                        if (token.IsCancellationRequested || IsDisposed || Disposing)
+                            return;
+                        if (userId != UserSession.UserID)
+                        {
+                            refreshRequested = true;
+                            continue;
+                        }
+
+                        RenderNotifications(rows);
+                        showRefreshErrors = false;
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (token.IsCancellationRequested || IsDisposed || Disposing)
+                            return;
+
+                        System.Diagnostics.Debug.WriteLine("Notifications load error: " + ex.Message);
+                        RenderNotifications(null);
+                        if (showRefreshErrors)
+                        {
+                            showRefreshErrors = false;
+                            MessageBox.Show(this, "Unable to load notifications.\n" + ex.Message,
+                                "Notifications Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                refreshRunning = false;
+            }
+        }
+
+        private void RenderNotifications(DataTable? rows)
         {
             flpNotifications.SuspendLayout();
-
             try
             {
                 ClearNotificationCards();
+                var live = SecurityNetworkingService.Instance.GetRecentUnsavedNotifications();
+                int unreadCount = live.Count;
+                foreach (NetworkNotificationEntry item in live)
+                    flpNotifications.Controls.Add(CreateLiveNotificationCard(item));
 
-                int unreadCount = 0;
-                int displayedCount = 0;
-
-                // Show any live network notifications that could not be persisted to SQL (e.g., DB offline)
-                IReadOnlyList<NetworkNotificationEntry> liveUnsaved =
-                    SecurityNetworkingService.Instance.GetRecentUnsavedNotifications();
-
-                foreach (NetworkNotificationEntry liveItem in liveUnsaved)
+                if (rows is not null)
                 {
-                    unreadCount++;
-                    Panel liveCard = CreateLiveNotificationCard(liveItem);
-                    flpNotifications.Controls.Add(liveCard);
-                    displayedCount++;
-                }
-
-                if (UserSession.IsLoggedIn)
-                {
-                    string query = @"
-                        SELECT
-                            NotificationID,
-                            Title,
-                            Message,
-                            NotificationType,
-                            IsRead,
-                            CreatedAt
-                        FROM dbo.Notifications
-                        WHERE UserID = @UserID
-                        ORDER BY
-                            CreatedAt DESC,
-                            NotificationID DESC";
-
-                    using DataTable dt =
-                        DatabaseHelper.ExecuteQuery(
-                            query,
-                            new SqlParameter(
-                                "@UserID",
-                                UserSession.UserID
-                            )
-                        );
-
-                    foreach (DataRow row in dt.Rows)
+                    foreach (DataRow row in rows.Rows)
                     {
-                        bool isRead =
-                            Convert.ToBoolean(row["IsRead"]);
-
+                        bool isRead = Convert.ToBoolean(row["IsRead"]);
                         if (!isRead)
                             unreadCount++;
-
-                        if (showUnreadOnly && isRead)
-                            continue;
-
-                        Panel card =
-                            CreateNotificationCard(row);
-
-                        flpNotifications.Controls.Add(card);
-
-                        displayedCount++;
+                        if (!showUnreadOnly || !isRead)
+                            flpNotifications.Controls.Add(CreateNotificationCard(row));
                     }
                 }
 
-                btnUnread.Text =
-                    $"Unread ({unreadCount})";
-
-                btnMarkAllRead.Enabled =
-                    unreadCount > 0;
-
-                btnAll.BackColor = showUnreadOnly
-                    ? Color.FromArgb(48, 54, 93)
-                    : purpleColor;
-
-                btnUnread.BackColor = showUnreadOnly
-                    ? purpleColor
-                    : Color.FromArgb(48, 54, 93);
-
-                if (displayedCount == 0)
-                {
-                    ShowEmptyMessage();
-                }
-
-                ResizeNotificationCards();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("Notifications load error: " + ex.Message);
-
+                btnUnread.Text = $"Unread ({unreadCount})";
+                btnMarkAllRead.Enabled = unreadCount > 0;
                 if (flpNotifications.Controls.Count == 0)
-                {
                     ShowEmptyMessage();
-                }
-
                 ResizeNotificationCards();
-
-                if (!silentOnError)
-                {
-                    MessageBox.Show(
-                        "Unable to load notifications.\n"
-                        + ex.Message,
-                        "Notifications Error",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
-                    );
-                }
             }
             finally
             {
                 flpNotifications.ResumeLayout();
             }
+        }
+
+        private void UpdateFilterAppearance()
+        {
+            Color inactive = Color.FromArgb(48, 39, 76);
+            btnAll.BackColor = showUnreadOnly ? inactive : purpleColor;
+            btnUnread.BackColor = showUnreadOnly ? purpleColor : inactive;
         }
 
         private Panel CreateLiveNotificationCard(NetworkNotificationEntry entry)

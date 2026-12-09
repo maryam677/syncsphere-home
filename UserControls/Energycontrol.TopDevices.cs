@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,8 +10,10 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private void LoadTopDevices()
+        private async Task LoadTopDevicesAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             pnltop.SuspendLayout();
 
             try
@@ -45,7 +47,7 @@ namespace SmartHome
                     return;
 
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT TOP 5
                         D.DeviceID,
@@ -72,11 +74,14 @@ namespace SmartHome
                           TotalEnergy DESC,
                           D.DeviceID",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID",
                         UserSession.UserID
                     )
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                 {
@@ -189,7 +194,7 @@ namespace SmartHome
                     y += 48;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ReportEnergyReadError(
                     "Unable to load top devices: "

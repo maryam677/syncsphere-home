@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.ComponentModel;
 using System.Data;
@@ -52,6 +52,9 @@ namespace Smarthome_.net9
         }
 
         private bool quickControlsNetworkSubscribed;
+        private CancellationTokenSource? networkRefreshLifetime;
+        private bool networkDeviceRefreshRunning;
+        private bool networkDeviceRefreshRequested;
 
         private void SubscribeQuickControlsNetworking()
         {
@@ -62,6 +65,7 @@ namespace Smarthome_.net9
             SecurityNetworkingService.Instance.DeviceUpdateReceived += OnHomeNetworkDeviceUpdateReceived;
             SecurityNetworkingService.Instance.SecurityAlertReceived += OnHomeNetworkSecurityAlertReceived;
             Disposed += OnQuickControlsDisposed;
+            networkRefreshLifetime = new CancellationTokenSource();
             quickControlsNetworkSubscribed = true;
         }
 
@@ -74,6 +78,10 @@ namespace Smarthome_.net9
             SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnHomeNetworkDeviceUpdateReceived;
             SecurityNetworkingService.Instance.SecurityAlertReceived -= OnHomeNetworkSecurityAlertReceived;
             quickControlsNetworkSubscribed = false;
+            var lifetime = networkRefreshLifetime;
+            networkRefreshLifetime = null;
+            lifetime?.Cancel();
+            lifetime?.Dispose();
         }
 
         private void OnHomeNetworkDeviceUpdateReceived(DeviceUpdatePayload update)
@@ -86,6 +94,7 @@ namespace Smarthome_.net9
                 if (!string.IsNullOrWhiteSpace(update.Message))
                     AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Network update: {update.Message}");
 
+                networkDeviceRefreshRequested = true;
                 _ = RefreshHomeDevicesAfterNetworkUpdateAsync();
             });
         }
@@ -104,12 +113,29 @@ namespace Smarthome_.net9
 
         private async Task RefreshHomeDevicesAfterNetworkUpdateAsync()
         {
-            if (IsDisposed || Disposing || !UserSession.IsLoggedIn)
+            if (!networkDeviceRefreshRequested || networkDeviceRefreshRunning || isRefreshingDashboard ||
+                IsDisposed || Disposing || !Visible || !UserSession.IsLoggedIn ||
+                networkRefreshLifetime is not { } lifetime)
                 return;
 
-            await LoadDeviceOverviewAsync(silentOnError: true, CancellationToken.None);
-            if (!IsDisposed && !Disposing)
-                UpdateSyncStatsBanner();
+            CancellationToken token = lifetime.Token;
+            networkDeviceRefreshRunning = true;
+            try
+            {
+                do
+                {
+                    networkDeviceRefreshRequested = false;
+                    await LoadDeviceOverviewAsync(silentOnError: true, token);
+                    if (!token.IsCancellationRequested && !IsDisposed && !Disposing)
+                        UpdateSyncStatsBanner();
+                }
+                while (networkDeviceRefreshRequested && !isRefreshingDashboard &&
+                    !token.IsCancellationRequested && Visible);
+            }
+            finally
+            {
+                networkDeviceRefreshRunning = false;
+            }
         }
 
         private bool lightingChangePending;
@@ -123,8 +149,10 @@ namespace Smarthome_.net9
             lightingChangePending = true;
             try
             {
-                var result = await new LightingRepository().ChangeAsync(userId,
-                    new(LightingAction.ToggleAll), CancellationToken.None);
+                bool online = DeviceNetworkSync.UseServer;
+                var change = new LightingChange(LightingAction.ToggleAll);
+                var result = online ? await DeviceNetworkSync.ChangeLightingAsync(change, CancellationToken.None) :
+                    await new LightingRepository().ChangeAsync(userId, change, CancellationToken.None);
                 if (IsDisposed || userId != UserSession.UserID)
                     return;
 
@@ -142,19 +170,15 @@ namespace Smarthome_.net9
                 if (!IsDisposed && !Disposing)
                 {
                     UpdateSyncStatsBanner();
-                    AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Quick control toggled lighting ({result.Changed} updated).");
+                    AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Lighting ({result.Changed} updated; {(online ? "server confirmed" : "saved locally")}).");
                 }
 
-                if (result.Changed > 0 && SecurityNetworkingService.Instance.IsConnected)
-                {
-                    _ = PublishQuickDeviceUpdatesAsync(userId, lightingOnly: true, deviceType: null, alternativeType: null);
-                }
             }
-            catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or IOException or TimeoutException)
             {
                 System.Diagnostics.Debug.WriteLine(ex);
                 if (!IsDisposed && userId == UserSession.UserID)
-                    MessageBox.Show("Could not update the lights.", "Quick Controls",
+                    MessageBox.Show(ex.Message, "Quick Controls",
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
@@ -164,6 +188,12 @@ namespace Smarthome_.net9
         }
 
         private bool quickDeviceChangePending;
+
+        private static string QuickDeviceTypeFilter(string alias) => $"""
+            ({alias}.DeviceType IN (@DeviceType, @AlternativeType)
+             OR (@DeviceType = N'TV' AND {alias}.DeviceType = N'Entertainment'
+                 AND {alias}.DeviceName = N'Smart TV'))
+            """;
 
         private async void ToggleQuickDevices(
             string deviceType,
@@ -177,39 +207,57 @@ namespace Smarthome_.net9
 
             try
             {
-                string query = @"
-                    UPDATE D
-                    SET D.IsOn =
-                        CASE
-                            WHEN EXISTS
-                            (
-                                SELECT 1
-                                FROM dbo.Devices D2
-                                INNER JOIN dbo.Rooms R2
-                                    ON D2.RoomID = R2.RoomID
-                                WHERE R2.UserID = @UserID
-                                  AND D2.DeviceType IN
-                                      (@DeviceType, @AlternativeType)
-                                  AND D2.IsOnline = 1
-                                  AND D2.IsOn = 1
-                            )
-                            THEN 0
-                            ELSE 1
-                        END
-                    FROM dbo.Devices D
-                    INNER JOIN dbo.Rooms R
-                        ON D.RoomID = R.RoomID
-                    WHERE R.UserID = @UserID
-                      AND D.DeviceType IN
-                          (@DeviceType, @AlternativeType)
-                      AND D.IsOnline = 1;";
+                bool online = DeviceNetworkSync.UseServer;
+                int rows;
+                if (online)
+                {
+                    using DataTable devices = await DatabaseHelper.ExecuteQueryAsync($"""
+                        SELECT D.DeviceID, D.IsOn FROM dbo.Devices D JOIN dbo.Rooms R ON R.RoomID=D.RoomID
+                        WHERE R.UserID=@UserID AND D.IsOnline=1 AND {QuickDeviceTypeFilter("D")};
+                        """, CancellationToken.None, new SqlParameter("@UserID", userId),
+                        new SqlParameter("@DeviceType", deviceType), new SqlParameter("@AlternativeType", alternativeType));
+                    if (userId != UserSession.UserID || IsDisposed)
+                        return;
+                    var candidates = devices.AsEnumerable().ToArray();
+                    rows = candidates.Length;
+                    await DeviceNetworkSync.SetGroupPowerAsync(candidates.Select(row => row.Field<int>("DeviceID")),
+                        !candidates.Any(row => row.Field<bool>("IsOn")));
+                }
+                else
+                {
+                    string query = $@"
+                        UPDATE D
+                        SET D.IsOn =
+                            CASE
+                                WHEN EXISTS
+                                (
+                                    SELECT 1
+                                    FROM dbo.Devices D2
+                                    INNER JOIN dbo.Rooms R2
+                                        ON D2.RoomID = R2.RoomID
+                                    WHERE R2.UserID = @UserID
+                                      AND {QuickDeviceTypeFilter("D2")}
+                                      AND D2.IsOnline = 1
+                                      AND D2.IsOn = 1
+                                )
+                                THEN 0
+                                ELSE 1
+                            END
+                        FROM dbo.Devices D
+                        INNER JOIN dbo.Rooms R
+                            ON D.RoomID = R.RoomID
+                        WHERE R.UserID = @UserID
+                          AND {QuickDeviceTypeFilter("D")}
+                          AND D.IsOnline = 1;";
 
-                int rows = await DatabaseHelper.ExecuteNonQueryAsync(
-                    query,
-                    CancellationToken.None,
-                    new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
-                    new SqlParameter("@DeviceType", SqlDbType.NVarChar, 50) { Value = deviceType },
-                    new SqlParameter("@AlternativeType", SqlDbType.NVarChar, 50) { Value = alternativeType });
+                    rows = await DatabaseHelper.ExecuteNonQueryAsync(
+                        query,
+                        CancellationToken.None,
+                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
+                        new SqlParameter("@DeviceType", SqlDbType.NVarChar, 50) { Value = deviceType },
+                        new SqlParameter("@AlternativeType", SqlDbType.NVarChar, 50) { Value = alternativeType });
+
+                }
 
                 if (IsDisposed || Disposing || userId != UserSession.UserID)
                     return;
@@ -233,13 +281,9 @@ namespace Smarthome_.net9
                 if (!IsDisposed && !Disposing)
                 {
                     UpdateSyncStatsBanner();
-                    AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Quick control toggled {deviceType} ({rows} updated).");
+                    AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] {deviceType} ({rows} updated; {(online ? "server confirmed" : "saved locally")}).");
                 }
 
-                if (SecurityNetworkingService.Instance.IsConnected)
-                {
-                    _ = PublishQuickDeviceUpdatesAsync(userId, lightingOnly: false, deviceType, alternativeType);
-                }
             }
             catch (Exception ex)
             {
@@ -289,8 +333,9 @@ namespace Smarthome_.net9
                     acOn = true;
                 }
 
-                if (type == "tv" ||
-                    type == "smart tv")
+                if (type is "tv" or "smart tv" ||
+                    (type == "entertainment" &&
+                     string.Equals(row.Field<string>("DeviceName")?.TrimEnd(), "Smart TV", StringComparison.OrdinalIgnoreCase)))
                 {
                     tvOn = true;
                 }
@@ -306,86 +351,6 @@ namespace Smarthome_.net9
             bool isOn)
         {
             SetLabel(label, isOn ? "On" : "Off", isOn ? Color.LimeGreen : Color.LightGray);
-        }
-
-        private async Task PublishQuickDeviceUpdatesAsync(
-            int userId,
-            bool lightingOnly,
-            string? deviceType,
-            string? alternativeType)
-        {
-            if (userId <= 0 || !SecurityNetworkingService.Instance.IsConnected)
-                return;
-
-            try
-            {
-                string sql = lightingOnly
-                    ? $"""
-                        SELECT D.DeviceID, D.RoomID, D.DeviceName, D.IsOn, D.IsOnline, R.RoomName
-                        FROM dbo.Devices D
-                        INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
-                        WHERE R.UserID = @UserID
-                          AND D.IsOnline = 1
-                          AND {LightingRepository.TypeSql} IN {LightingRepository.LightTypes};
-                        """
-                    : """
-                        SELECT D.DeviceID, D.RoomID, D.DeviceName, D.IsOn, D.IsOnline, R.RoomName
-                        FROM dbo.Devices D
-                        INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
-                        WHERE R.UserID = @UserID
-                          AND D.IsOnline = 1
-                          AND D.DeviceType IN (@DeviceType, @AlternativeType);
-                        """;
-
-                SqlParameter[] parameters = lightingOnly
-                    ? [new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }]
-                    : [
-                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
-                        new SqlParameter("@DeviceType", SqlDbType.NVarChar, 50) { Value = deviceType ?? string.Empty },
-                        new SqlParameter("@AlternativeType", SqlDbType.NVarChar, 50) { Value = alternativeType ?? string.Empty }
-                    ];
-
-                using DataTable updatedDevices = await DatabaseHelper
-                    .ExecuteQueryAsync(sql, CancellationToken.None, parameters)
-                    .ConfigureAwait(false);
-
-                int sentCount = 0;
-                foreach (DataRow row in updatedDevices.Rows)
-                {
-                    if (!SecurityNetworkingService.Instance.IsConnected || UserSession.UserID != userId)
-                        break;
-
-                    int deviceId = Convert.ToInt32(row["DeviceID"]);
-                    int roomId = Convert.ToInt32(row["RoomID"]);
-                    string name = Convert.ToString(row["DeviceName"]) ?? $"Device #{deviceId}";
-                    bool isOn = Convert.ToBoolean(row["IsOn"]);
-                    bool isOnline = Convert.ToBoolean(row["IsOnline"]);
-                    string roomName = Convert.ToString(row["RoomName"]) ?? string.Empty;
-                    string roomPart = string.IsNullOrWhiteSpace(roomName) ? string.Empty : $" in {roomName}";
-
-                    NetworkSendResult sendResult = await SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
-                        deviceId,
-                        roomId,
-                        name,
-                        isOn,
-                        isOnline,
-                        action: isOn ? "TURN_ON" : "TURN_OFF",
-                        message: $"{name}{roomPart} was turned {(isOn ? "ON" : "OFF")}.").ConfigureAwait(false);
-
-                    if (sendResult.Sent)
-                        sentCount++;
-                }
-
-                if (sentCount > 0 && !IsDisposed && !Disposing && UserSession.UserID == userId)
-                {
-                    SafeDashboardBeginInvoke(() =>
-                        AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] Sent {sentCount} quick-control DEVICE_UPDATE(s) to server."));
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Quick controls network sync failed: {ex.Message}");
-            }
         }
 
         private void OpenQuickDevicesPage()

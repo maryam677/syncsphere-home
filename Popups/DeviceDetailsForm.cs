@@ -68,34 +68,32 @@ namespace WinFormsApp2.Popups
         }
 
        
-            private async void ChangePower(DeviceRecord device)
+        private async void ChangePower(DeviceRecord device)
         {
             using var form = new DevicePopup(device.Name, device.Room.Name, device.IsOn);
             if (form.ShowDialog(this) != DialogResult.OK || form.IsOn == device.IsOn)
                 return;
 
+            powerButton.Enabled = false;
             try
             {
-                if (!DeviceRepository.SetPower(device, form.IsOn))
-                {
-                    MessageBox.Show(this, "The device status changed or the device is unavailable.",
-                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    DialogResult = DialogResult.Retry;
-                    return;
-                }
+                if (DeviceNetworkSync.UseServer)
+                    await DeviceNetworkSync.SetPowerAsync(device.DeviceId, form.IsOn, device.Room.RoomId);
+                else if (DeviceRepository.SetPower(device, form.IsOn))
+                    MessageBox.Show(this, "Device power saved locally. The server is disconnected.", Text);
+                else
+                    throw new InvalidOperationException("The device status changed or the device is unavailable.");
 
-                var sendResult = await DeviceNetworkSync.SendDeviceControlAsync(device.DeviceId, form.IsOn);
-                if (!sendResult.Sent && sendResult.WarningMessage is not null)
-                {
-                    MessageBox.Show(this, sendResult.WarningMessage, Text,
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-
-                DialogResult = DialogResult.OK;
+                if (!IsDisposed)
+                    DialogResult = DialogResult.OK;
             }
-            catch (SqlException ex)
+            catch (Exception ex) when (ex is SqlException or IOException or InvalidOperationException or TimeoutException)
             {
-                ShowDatabaseError("Could not change the device power.", ex);
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    DialogResult = DialogResult.Retry;
+                }
             }
         }
 

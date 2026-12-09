@@ -86,43 +86,30 @@ public partial class LightingDashboardUserControl : UserControl
     private void DisposeLighting(object? sender, EventArgs e)
     {
         Disposed -= DisposeLighting;
-        DeviceNetworkSync.DeviceUpdated -= OnNetworkDeviceUpdated;
-        DeviceNetworkSync.CommandFailed -= OnNetworkCommandFailed;
+        SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkDeviceUpdated;
         refreshTimer.Stop();
         refreshTimer.Dispose();
         lifetime.Cancel();
         lifetime.Dispose();
     }
     
-    private void OnNetworkDeviceUpdated(int deviceId, bool isOn)
+    private void OnNetworkDeviceUpdated(DeviceUpdatePayload update)
     {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        BeginInvoke(() =>
+        UiThreadHelper.RunSafe(this, () =>
         {
             if (Active && !busy)
                 StartRefresh();
         });
     }
 
-    private void OnNetworkCommandFailed(string errorMessage)
-    {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        BeginInvoke(() =>
-        {
-            if (Active)
-                SetStatus($"Server error: {errorMessage}");
-        });
-    }
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
         if (initialized || DesignMode || templates.Length == 0)
             return;
         initialized = true;
+        SecurityNetworkingService.Instance.Initialize();
+        SecurityNetworkingService.Instance.DeviceUpdateReceived += OnNetworkDeviceUpdated;
         userId = UserSession.UserID;
         UpdateClock();
         timerClock.Start();
@@ -202,9 +189,9 @@ public partial class LightingDashboardUserControl : UserControl
                 await pending;
             token.ThrowIfCancellationRequested();
 
-            var previousStates = snapshot.Devices.ToDictionary(d => d.Id, d => d.On);
-
-            var result = await repository.ChangeAsync(userId, change, token);
+            bool online = DeviceNetworkSync.UseServer;
+            var result = online ? await DeviceNetworkSync.ChangeLightingAsync(change, token) :
+                await repository.ChangeAsync(userId, change, token);
             if (!Active || token.IsCancellationRequested)
                 return;
 
@@ -215,30 +202,10 @@ public partial class LightingDashboardUserControl : UserControl
                 $"Updated {result.Changed} light(s).";
             await RefreshAsync(token);
 
-            if (result.Changed > 0)
-            {
-                var changedLights = snapshot.Devices
-                    .Where(d => previousStates.TryGetValue(d.Id, out bool wasOn) && wasOn != d.On)
-                    .ToList();
+            if (!online && result.Changed > 0)
+                message = $"Saved {result.Changed} light(s) locally. The server is disconnected.";
 
-                if (changedLights.Count == 0 && change.DeviceId is int targetId &&
-                    snapshot.Devices.Find(d => d.Id == targetId) is { } singleLight)
-                {
-                    changedLights.Add(singleLight);
-                }
-
-                foreach (var light in changedLights)
-                {
-                    var sendResult = await DeviceNetworkSync.SendDeviceControlAsync(light.Id, light.On);
-                    if (!sendResult.Sent && sendResult.WarningMessage is not null)
-                    {
-                        message = sendResult.WarningMessage;
-                        break;
-                    }
-                }
-            }
-
-            if (result.Changed > 0 && change.Action is LightingAction.Power or LightingAction.Night or LightingAction.Relax)
+            if (!online && result.Changed > 0 && change.Action is LightingAction.Power or LightingAction.Night or LightingAction.Relax)
             {
                 int owner = userId;
                 string title = change.Action is LightingAction.Night or LightingAction.Relax
@@ -248,10 +215,12 @@ public partial class LightingDashboardUserControl : UserControl
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is SqlException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is SqlException or ArgumentException or InvalidOperationException or IOException or TimeoutException)
         {
             System.Diagnostics.Debug.WriteLine(ex);
-            message = "Could not update the light. Refresh the page and try again.";
+            message = ex is SqlException ? "Could not update the light. Refresh the page and try again." : ex.Message;
+            if (Active && !token.IsCancellationRequested)
+                StartRefresh();
         }
         finally
         {

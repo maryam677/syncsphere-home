@@ -87,8 +87,8 @@ namespace WinFormsApp2.UserControls
             if (DesignMode || LicenseManager.UsageMode == LicenseUsageMode.Designtime)
                 return;
 
-            DeviceNetworkSync.EnsureInitialized();
-            DeviceNetworkSync.DeviceUpdated += OnNetworkDeviceUpdated;
+            SecurityNetworkingService.Instance.Initialize();
+            SecurityNetworkingService.Instance.DeviceUpdateReceived += OnNetworkDeviceUpdated;
 
             sessionUserId = UserSession.UserID;
             if (sessionUserId <= 0)
@@ -109,7 +109,7 @@ namespace WinFormsApp2.UserControls
         private void DisposeRefresh(object? sender, EventArgs e)
         {
             Disposed -= DisposeRefresh;
-            DeviceNetworkSync.DeviceUpdated -= OnNetworkDeviceUpdated;
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkDeviceUpdated;
             refreshTimer.Stop();
             refreshTimer.Tick -= RefreshTimerTick;
             refreshTimer.Dispose();
@@ -120,16 +120,9 @@ namespace WinFormsApp2.UserControls
             cardCache.Clear();
             renderedCards.Clear();
         }
-        private void OnNetworkDeviceUpdated(int deviceId, bool isOn)
+        private void OnNetworkDeviceUpdated(DeviceUpdatePayload update)
         {
-            if (IsDisposed || Disposing || !IsHandleCreated)
-                return;
-
-            BeginInvoke(() =>
-            {
-                if (!IsDisposed && !Disposing)
-                    _ = RefreshDevicesAsync();
-            });
+            UiThreadHelper.RunSafe(this, () => _ = RefreshDevicesAsync());
         }
 
         private void ConfigureFilter(ComboBox filter, string accessibleName)

@@ -1,9 +1,11 @@
-﻿using System;
+using System.Collections.Concurrent;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,7 +26,20 @@ namespace WinFormsApp2.classes
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private readonly object _pendingCtsSync = new();
 
-        public bool IsConnected => _client != null && _client.Connected;
+        private sealed record PendingRequest(
+            NetworkStream Stream, string Id, TaskCompletionSource<NetworkMessage> Response);
+
+        private PendingRequest? _pendingAuthentication;
+        private NetworkStream? _authenticatedStream;
+
+        public bool IsConnected => _client?.Connected == true;
+        public bool IsAuthenticated => IsConnected && _stream is { } stream &&
+            ReferenceEquals(stream, Volatile.Read(ref _authenticatedStream));
+        public string ConnectionStatus => IsAuthenticated ? "Authenticated" :
+            IsConnected ? "Connected ? authentication required" : "Disconnected";
+
+        public static bool IsLoopbackAddress(string address) =>
+            IPAddress.TryParse(address.Trim(), out var ip) && IPAddress.IsLoopback(ip);
         public string CurrentServerIP { get; private set; } = "127.0.0.1";
         public int CurrentPort { get; private set; } = 5000;
 
@@ -89,7 +104,7 @@ namespace WinFormsApp2.classes
                 _stream = ownedStream;
                 _cts = ownedReceiveCts;
 
-                ConnectionStatusChanged?.Invoke(true, "Connected");
+                ConnectionStatusChanged?.Invoke(true, ConnectionStatus);
                 LogAdded?.Invoke($"[Connected] Connected to {targetIp}:{port}");
 
                 TcpClient loopClient = ownedClient;
@@ -152,44 +167,208 @@ namespace WinFormsApp2.classes
             }
         }
 
-        public async Task SendAsync(NetworkMessage message)
+        public async Task AuthenticateAsync(string email, string password, CancellationToken cancellationToken = default)
         {
-            if (message == null) return;
-            await SendRawLineAsync(message.ToJsonLine());
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            NetworkStream stream = _stream ?? throw new InvalidOperationException("Connect before authenticating.");
+            if (stream.Socket.RemoteEndPoint is not IPEndPoint peer || !IPAddress.IsLoopback(peer.Address))
+                throw new InvalidOperationException("Password authentication requires a loopback connection.");
 
-        public async Task SendRawLineAsync(string data)
-        {
-            NetworkStream? stream = _stream;
-            if (!IsConnected || stream == null)
-                throw new InvalidOperationException("Cannot send data: Client is not connected to the server.");
+            if (IsAuthenticated)
+                throw new InvalidOperationException("Disconnect before authenticating again.");
 
-            if (string.IsNullOrWhiteSpace(data))
-                return;
+            var request = new PendingRequest(stream, Guid.NewGuid().ToString("N"),
+                new TaskCompletionSource<NetworkMessage>(TaskCreationOptions.RunContinuationsAsynchronously));
+            if (Interlocked.CompareExchange(ref _pendingAuthentication, request, null) != null)
+                throw new InvalidOperationException("Authentication is already in progress.");
 
-            string framedData = data.EndsWith("\n") ? data : data + "\n";
-            byte[] buffer = Encoding.UTF8.GetBytes(framedData);
-
-            await _sendLock.WaitAsync();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
             try
             {
-                stream = _stream;
-                if (!IsConnected || stream == null)
-                    throw new InvalidOperationException("Cannot send data: Client is not connected to the server.");
+                string frame = JsonSerializer.Serialize(new { type = "AUTH", requestId = request.Id, email, password }) + "\n";
+                Task send = WriteAsync(stream, frame, requiresAuthentication: false, sensitive: true, deadline.Token);
+                frame = string.Empty;
+                password = string.Empty;
+                await send.ConfigureAwait(false);
 
-                await stream.WriteAsync(buffer, 0, buffer.Length);
-                await stream.FlushAsync();
-                LogAdded?.Invoke($"[Sent] {framedData.Trim()}");
+                NetworkMessage response = await request.Response.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                if (response.Success != true)
+                    throw new InvalidOperationException("The server rejected authentication. Check your credentials and try again.");
+
+                await _connectionLock.WaitAsync(deadline.Token).ConfigureAwait(false);
+                try
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(stream, _stream) || !IsConnected)
+                        throw new IOException("The connection closed during authentication.");
+                    Volatile.Write(ref _authenticatedStream, stream);
+                    ConnectionStatusChanged?.Invoke(true, "Authenticated");
+                    LogAdded?.Invoke("[Authenticated] Server authentication succeeded.");
+                }
+                finally
+                {
+                    _connectionLock.Release();
+                }
             }
-            catch (IOException ex)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                LogAdded?.Invoke($"[Network Error] Lost connection while sending: {ex.Message}");
-                await DisconnectAsync("Connection lost");
+                await CloseUnconfirmedAuthenticationAsync(stream).ConfigureAwait(false);
+                throw new TimeoutException("The server did not confirm authentication in time.");
+            }
+            catch (OperationCanceledException)
+            {
+                await CloseUnconfirmedAuthenticationAsync(stream).ConfigureAwait(false);
                 throw;
             }
             finally
             {
-                _sendLock.Release();
+                Interlocked.CompareExchange(ref _pendingAuthentication, null, request);
+            }
+        }
+
+        private async Task CloseUnconfirmedAuthenticationAsync(NetworkStream stream)
+        {
+            await _connectionLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (ReferenceEquals(stream, _stream))
+                {
+                    await CleanupConnectionInternalAsync().ConfigureAwait(false);
+                    ConnectionStatusChanged?.Invoke(false, "Disconnected");
+                }
+            }
+            finally
+            {
+                _connectionLock.Release();
+            }
+        }
+
+        private readonly ConcurrentDictionary<string, PendingRequest> _pendingReplies = new();
+
+        public async Task<NetworkMessage> RequestAsync(NetworkMessage message, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsDomainMessage(message.Type.Trim().ToUpperInvariant()) || string.IsNullOrWhiteSpace(message.RequestId))
+                throw new ArgumentException("A domain message with a request ID is required.", nameof(message));
+
+            NetworkStream stream = _stream ?? throw new InvalidOperationException("Connect before sending Smart Home requests.");
+            if (!ReferenceEquals(stream, Volatile.Read(ref _authenticatedStream)))
+                throw new InvalidOperationException("Authenticate before sending Smart Home requests.");
+
+            var pending = new PendingRequest(stream, message.RequestId,
+                new TaskCompletionSource<NetworkMessage>(TaskCreationOptions.RunContinuationsAsynchronously));
+            if (!_pendingReplies.TryAdd(pending.Id, pending))
+                throw new InvalidOperationException("A request with this ID is already pending.");
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                await WriteAsync(stream, message.ToJsonLine(), requiresAuthentication: true,
+                    sensitive: false, deadline.Token).ConfigureAwait(false);
+                return await pending.Response.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("The server did not confirm this command. Refresh before trying again.");
+            }
+            finally
+            {
+                _pendingReplies.TryRemove(pending.Id, out _);
+            }
+        }
+
+        public Task SendAsync(NetworkMessage message) =>
+            message == null ? Task.CompletedTask : SendRawLineAsync(message.ToJsonLine());
+
+        public Task SendRawLineAsync(string data)
+        {
+            if (string.IsNullOrWhiteSpace(data))
+                return Task.CompletedTask;
+
+            NetworkStream stream = _stream ?? throw new InvalidOperationException("Cannot send data: Client is not connected to the server.");
+            bool requiresAuthentication = false;
+            foreach (string line in data.Split('\n'))
+            {
+                if (!line.TrimStart().StartsWith('{'))
+                    continue;
+
+                try
+                {
+                    using var document = JsonDocument.Parse(line);
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                        continue;
+
+                    foreach (var property in document.RootElement.EnumerateObject())
+                    {
+                        if (!property.Name.Equals("type", StringComparison.OrdinalIgnoreCase) ||
+                            property.Value.ValueKind != JsonValueKind.String)
+                            continue;
+
+                        string? type = property.Value.GetString()?.Trim().ToUpperInvariant();
+                        if (type == "AUTH")
+                            throw new InvalidOperationException("Use AuthenticateAsync for AUTH requests.");
+                        requiresAuthentication |= IsDomainMessage(type);
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Raw diagnostic frames can be malformed and are validated by the server.
+                }
+            }
+
+            return WriteAsync(stream, data.EndsWith("\n") ? data : data + "\n",
+                requiresAuthentication, sensitive: false, CancellationToken.None);
+        }
+
+        private static bool IsDomainMessage(string? type) =>
+            type is "DEVICE_CONTROL" or "DEVICE_UPDATE" or "DEVICE_STATUS" or
+                "SECURITY_ALERT" or "SECURITY_EVENT" or "ALERT" or "LIGHTING_CONTROL" or "LIGHTING_UPDATE";
+
+        private async Task WriteAsync(NetworkStream stream, string frame, bool requiresAuthentication,
+            bool sensitive, CancellationToken cancellationToken)
+        {
+            byte[] buffer = Encoding.UTF8.GetBytes(frame);
+            string log = sensitive ? "[Sent] AUTH request" : $"[Sent] {frame.Trim()}";
+            frame = string.Empty;
+
+            try
+            {
+                await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (!ReferenceEquals(_stream, stream) || !IsConnected)
+                        throw new IOException("The connection closed before the message could be sent.");
+                    if (requiresAuthentication && !ReferenceEquals(stream, Volatile.Read(ref _authenticatedStream)))
+                        throw new InvalidOperationException("Authenticate before sending Smart Home requests.");
+
+                    await stream.WriteAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    LogAdded?.Invoke(log);
+                }
+                catch (OperationCanceledException)
+                {
+                    // A cancelled write can leave a partial frame on the wire.
+                    stream.Socket.Dispose();
+                    throw;
+                }
+                catch (IOException)
+                {
+                    // Interrupt the owning receive loop without closing a replacement connection.
+                    stream.Socket.Dispose();
+                    LogAdded?.Invoke("[Network Error] Lost connection while sending.");
+                    throw;
+                }
+                finally
+                {
+                    _sendLock.Release();
+                }
+            }
+            finally
+            {
+                if (sensitive)
+                    Array.Clear(buffer);
             }
         }
 
@@ -231,7 +410,7 @@ namespace WinFormsApp2.classes
 
                         if (!string.IsNullOrEmpty(completeLine))
                         {
-                            await HandleIncomingLineAsync(completeLine);
+                            await HandleIncomingLineAsync(ownedStream, completeLine).ConfigureAwait(false);
                         }
                     }
 
@@ -281,10 +460,30 @@ namespace WinFormsApp2.classes
             }
         }
 
-        private async Task HandleIncomingLineAsync(string rawLine)
+        private async Task HandleIncomingLineAsync(NetworkStream stream, string rawLine)
         {
             var parsed = NetworkMessage.FromJson(rawLine);
-            string msgType = parsed?.Type?.ToUpperInvariant() ?? "RAW";
+            string msgType = parsed?.Type?.Trim().ToUpperInvariant() ?? "RAW";
+
+            var authentication = Volatile.Read(ref _pendingAuthentication);
+            if (authentication != null && ReferenceEquals(authentication.Stream, stream) &&
+                parsed?.RequestId == authentication.Id)
+            {
+                if (msgType == "RESPONSE" && parsed.Success.HasValue)
+                    authentication.Response.TrySetResult(parsed);
+                return;
+            }
+
+            if (msgType == "RESPONSE" && parsed?.Success is not null && parsed.RequestId is { } id &&
+                _pendingReplies.TryGetValue(id, out var pending) && ReferenceEquals(pending.Stream, stream))
+            {
+                pending.Response.TrySetResult(parsed);
+                return;
+            }
+
+            if (msgType == "AUTH" || (IsDomainMessage(msgType) &&
+                !ReferenceEquals(stream, Volatile.Read(ref _authenticatedStream))))
+                return;
 
             switch (msgType)
             {
@@ -294,7 +493,8 @@ namespace WinFormsApp2.classes
 
                 case "PING":
                     LogAdded?.Invoke("[Received] PING from server -> Sending PONG...");
-                    await SendAsync(new NetworkMessage { Type = "PONG" });
+                    await WriteAsync(stream, new NetworkMessage { Type = "PONG" }.ToJsonLine(),
+                        requiresAuthentication: false, sensitive: false, CancellationToken.None).ConfigureAwait(false);
                     break;
 
                 case "BROADCAST":
@@ -410,6 +610,15 @@ namespace WinFormsApp2.classes
 
         private void CleanupSocketsOnly()
         {
+            Volatile.Write(ref _authenticatedStream, null);
+            var authentication = Interlocked.Exchange(ref _pendingAuthentication, null);
+            authentication?.Response.TrySetException(new IOException("The connection closed during authentication."));
+            foreach (var reply in _pendingReplies.Values)
+            {
+                if (ReferenceEquals(reply.Stream, _stream))
+                    reply.Response.TrySetException(new IOException("The connection closed before the command was confirmed."));
+            }
+
             try { _stream?.Close(); } catch { }
             try { _stream?.Dispose(); } catch { }
             try { _client?.Close(); } catch { }

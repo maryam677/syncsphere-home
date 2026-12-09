@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
@@ -30,6 +30,12 @@ namespace WinFormsApp2.classes
             string notificationType,
             out bool suppressedByUserSettings)
         {
+            return TryCreateNotification(userID, title, message, notificationType, out suppressedByUserSettings, null);
+        }
+
+        internal static bool TryCreateNotification(int userID, string title, string message,
+            string notificationType, out bool suppressedByUserSettings, DateTime? sourceTimestamp)
+        {
             suppressedByUserSettings = false;
 
             if (userID <= 0)
@@ -54,48 +60,26 @@ namespace WinFormsApp2.classes
                 }
 
                 int rows = DatabaseHelper.ExecuteNonQuery(
-
-                    @"INSERT INTO dbo.Notifications
-                      (
-                          UserID,
-                          Title,
-                          Message,
-                          NotificationType,
-                          IsRead,
-                          CreatedAt
-                      )
-                      VALUES
-                      (
-                          @UserID,
-                          @Title,
-                          @Message,
-                          @NotificationType,
-                          0,
-                          SYSDATETIME()
-                      )",
-
-                    new SqlParameter(
-                        "@UserID", userID),
-
-                    new SqlParameter(
-                        "@Title", title),
-
-                    new SqlParameter(
-                        "@Message", message),
-
-                    new SqlParameter(
-                        "@NotificationType",
-                        notificationType)
-                );
+                    """
+                    INSERT dbo.Notifications(UserID, Title, Message, NotificationType, IsRead, CreatedAt)
+                    SELECT @UserID, @Title, @Message, @NotificationType, 0, COALESCE(@SourceTime, SYSDATETIME())
+                    WHERE @SourceTime IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM dbo.Notifications WITH (UPDLOCK, HOLDLOCK)
+                        WHERE UserID=@UserID AND CreatedAt=@SourceTime AND Title=@Title
+                          AND Message=@Message AND NotificationType=@NotificationType);
+                    """,
+                    new SqlParameter("@UserID", userID),
+                    new SqlParameter("@Title", title),
+                    new SqlParameter("@Message", message),
+                    new SqlParameter("@NotificationType", notificationType),
+                    new SqlParameter("@SourceTime", SqlDbType.DateTime2) { Value = (object?)sourceTimestamp ?? DBNull.Value });
 
                 if (rows > 0)
-                {
                     SafeRaiseNotificationCreated(userID, title, message, notificationType);
+                if (rows > 0 || sourceTimestamp.HasValue)
                     NotifyNotificationsChanged(userID);
-                    return true;
-                }
 
-                return false;
+                return rows > 0 || sourceTimestamp.HasValue;
             }
             catch (Exception ex)
             {

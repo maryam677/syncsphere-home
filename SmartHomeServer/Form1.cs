@@ -9,10 +9,14 @@ namespace SmartHomeServer
         private bool shuttingDown = false;
         private bool busy = false;
         private bool broadcasting = false;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> pendingLog = new();
+        private int logDispatchQueued;
 
         public SmartHomeServer()
         {
             InitializeComponent();
+            DoubleBuffered = true;
+            ApplyConsolePalette();
 
             // Server Events
             server.LogReceived += AppendLog;
@@ -28,7 +32,24 @@ namespace SmartHomeServer
 
             UpdateServerUI();
 
-            AppendLog("Server is ready.");
+            rtbServerLog.Text = "Server is ready." + Environment.NewLine;
+        }
+
+        private void ApplyConsolePalette()
+        {
+            if (SystemInformation.HighContrast)
+                return;
+
+            BackColor = Color.FromArgb(16, 12, 31);
+            Color card = Color.FromArgb(27, 22, 48);
+            foreach (Panel panel in new[] { pnlHeader, pnlConnection, pnlClients, pnlActivityLog, pnlBroadcast })
+                panel.BackColor = card;
+            lblPort.BackColor = card;
+            lstClients.BackColor = rtbServerLog.BackColor = BackColor;
+            txtPort.BackColor = txtBroadcastMessage.BackColor = Color.FromArgb(44, 35, 72);
+            btnStartServer.FlatAppearance.MouseOverBackColor = Color.FromArgb(136, 90, 246);
+            btnBroadcast.FlatAppearance.MouseOverBackColor = btnStartServer.FlatAppearance.MouseOverBackColor;
+            btnStopServer.FlatAppearance.MouseOverBackColor = Color.FromArgb(181, 65, 91);
         }
 
         // =========================
@@ -186,16 +207,47 @@ namespace SmartHomeServer
 
         private void AppendLog(string message)
         {
-            RunOnUI(() =>
+            if (IsDisposed || Disposing)
+                return;
+
+            pendingLog.Enqueue(message);
+            ScheduleLogDispatch();
+        }
+
+        private void ScheduleLogDispatch()
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated ||
+                Interlocked.Exchange(ref logDispatchQueued, 1) != 0)
+                return;
+
+            try
             {
-                rtbServerLog.AppendText(
-                    message + Environment.NewLine);
+                BeginInvoke(FlushPendingLog);
+            }
+            catch (InvalidOperationException)
+            {
+                Interlocked.Exchange(ref logDispatchQueued, 0);
+            }
+        }
 
-                rtbServerLog.SelectionStart =
-                    rtbServerLog.TextLength;
+        private void FlushPendingLog()
+        {
+            if (IsDisposed || Disposing)
+                return;
 
+            var batch = new System.Text.StringBuilder();
+            for (int index = 0; index < 128 && pendingLog.TryDequeue(out string? message); index++)
+                batch.AppendLine(message);
+            if (batch.Length > 0)
+            {
+                rtbServerLog.AppendText(batch.ToString());
+                rtbServerLog.SelectionStart = rtbServerLog.TextLength;
                 rtbServerLog.ScrollToCaret();
-            });
+            }
+
+            Interlocked.Exchange(ref logDispatchQueued, 0);
+            if (!pendingLog.IsEmpty)
+                ScheduleLogDispatch();
         }
 
         // =========================
@@ -206,12 +258,17 @@ namespace SmartHomeServer
         {
             RunOnUI(() =>
             {
-                string[] currentClients =
-                    server.GetConnectedClients();
-
-                lstClients.Items.Clear();
-
-                lstClients.Items.AddRange(currentClients);
+                string[] currentClients = server.GetConnectedClients();
+                lstClients.BeginUpdate();
+                try
+                {
+                    lstClients.Items.Clear();
+                    lstClients.Items.AddRange(currentClients);
+                }
+                finally
+                {
+                    lstClients.EndUpdate();
+                }
 
                 lblClientCount.Text =
                     currentClients.Length.ToString();

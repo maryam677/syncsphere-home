@@ -152,7 +152,6 @@
             // pnlNotificationSettings
             // 
             pnlNotificationSettings.BackColor = Color.FromArgb(32, 38, 77);
-            pnlNotificationSettings.Controls.Add(chk2FA);
             pnlNotificationSettings.Controls.Add(lblNotificationTitle);
             pnlNotificationSettings.Controls.Add(chkDeviceNotifications);
             pnlNotificationSettings.Controls.Add(chkAutomationUpdates);
@@ -216,6 +215,7 @@
             // 
             // pnlSecuritySettings
             // 
+            pnlSecuritySettings.Controls.Add(chk2FA);
             pnlSecuritySettings.BackColor = Color.FromArgb(32, 38, 77);
             pnlSecuritySettings.Controls.Add(btnChangePassword);
             pnlSecuritySettings.Controls.Add(lbl2FA);

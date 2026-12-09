@@ -120,6 +120,7 @@ namespace WinFormsApp2.UserControls
 
             SecurityNetworkingService.Instance.Initialize();
             SecurityNetworkingService.Instance.SecurityAlertReceived += OnNetworkSecurityAlertReceived;
+            SecurityNetworkingService.Instance.DeviceUpdateReceived += OnNetworkCameraUpdate;
             SecurityNetworkingService.Instance.ConnectionStatusChanged += OnNetworkConnectionStatusChanged;
             SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
             networkSubscribed = true;
@@ -130,6 +131,7 @@ namespace WinFormsApp2.UserControls
             if (networkSubscribed)
             {
                 SecurityNetworkingService.Instance.SecurityAlertReceived -= OnNetworkSecurityAlertReceived;
+            SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnNetworkCameraUpdate;
                 SecurityNetworkingService.Instance.ConnectionStatusChanged -= OnNetworkConnectionStatusChanged;
                 SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
                 networkSubscribed = false;
@@ -368,7 +370,7 @@ namespace WinFormsApp2.UserControls
                         Action: opening ? "DOOR_OPENED" : "DOOR_CLOSED",
                         ZoneId: zone.Id,
                         ZoneName: zone.Name,
-                        Status: opening ? "Open" : "Closed"));
+                        Status: triggersAlarm ? "Triggered" : opening ? "Open" : "Closed"));
                 }
             }
         }
@@ -380,6 +382,8 @@ namespace WinFormsApp2.UserControls
             var cameras = snapshot.Cameras.Where(camera => camera.ZoneId == zone.Id).ToArray();
             OpenCameraMenu(button, cameras);
         }
+
+        private bool cameraCommandPending;
 
         private void OpenCameraMenu(Button button, IReadOnlyList<SecurityCamera> cameras)
         {
@@ -395,22 +399,37 @@ namespace WinFormsApp2.UserControls
                     Enabled = camera.IsOnline,
                     ForeColor = Color.White
                 };
-                item.Click += (_, _) =>
+                item.Click += async (_, _) =>
                 {
                     var latest = snapshot?.Cameras.FirstOrDefault(item => item.Id == camera.Id);
-                    if (latest?.IsOnline == true)
+                    if (latest?.IsOnline != true || cameraCommandPending)
+                        return;
+
+                    cameraCommandPending = true;
+                    try
                     {
                         bool nextOn = !latest.IsOn;
-                        if (Execute(() => repository.SetCameraPower(latest.Id, nextOn)))
+                        if (DeviceNetworkSync.UseServer)
                         {
-                            _ = SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
-                                latest.Id,
-                                roomId: null,
-                                deviceName: latest.Name,
-                                isOn: nextOn,
-                                isOnline: latest.IsOnline,
-                                action: nextOn ? "TURN_ON" : "TURN_OFF",
-                                message: $"Camera '{latest.Name}' in {latest.Room} turned {(nextOn ? "ON" : "OFF")}.");
+                            await DeviceNetworkSync.SetPowerAsync(latest.Id, nextOn);
+                            lastNetworkNotice = "Camera power confirmed by server.";
+                        }
+                        else if (Execute(() => repository.SetCameraPower(latest.Id, nextOn)))
+                        {
+                            lastNetworkNotice = "Camera power saved locally.";
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+                    {
+                        lastNetworkNotice = ex.Message;
+                    }
+                    finally
+                    {
+                        cameraCommandPending = false;
+                        if (CanUpdate)
+                        {
+                            RefreshSecurity(reportErrors: false);
+                            UpdateNetworkSubtitle();
                         }
                     }
                 };
@@ -553,14 +572,25 @@ namespace WinFormsApp2.UserControls
         private async Task<NetworkSendResult> PublishSecurityAlertAsync(SecurityAlertPayload alert)
         {
             NetworkSendResult result = await SecurityNetworkingService.Instance.SendSecurityAlertAsync(alert);
+            if (result.Sent && CanUpdate)
+                RefreshSecurity(reportErrors: false);
             UiThreadHelper.RunSafe(this, () =>
             {
                 lastNetworkNotice = result.Sent
-                    ? $"Alert sent at {DateTime.Now:HH:mm:ss}"
-                    : result.ErrorMessage ?? "Server disconnected";
+                    ? $"Server confirmed alert at {DateTime.Now:HH:mm:ss}"
+                    : (alert.Action == "MANUAL_ALERT" ? "" : "Saved locally. ") + (result.ErrorMessage ?? "Server disconnected");
                 UpdateNetworkSubtitle();
             });
             return result;
+        }
+
+        private void OnNetworkCameraUpdate(DeviceUpdatePayload update)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                if (CanUpdate && snapshot?.Cameras.Any(camera => camera.Id == update.DeviceId) == true)
+                    RefreshSecurity(reportErrors: false);
+            });
         }
 
         private void OnNetworkSecurityAlertReceived(SecurityAlertPayload alert)

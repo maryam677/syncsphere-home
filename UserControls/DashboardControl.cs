@@ -1,4 +1,4 @@
-﻿
+
 using Smarthome_net9;
 using System;
 using System.Data;
@@ -563,6 +563,8 @@ namespace Smarthome_.net9
         // DIRECT DEVICE CONTROL (ASYNC)
         // ==========================================
 
+        private readonly HashSet<int> pendingDashboardPower = new();
+
         private async void ToggleDashboardDevice(
             int deviceID,
             bool currentStatus)
@@ -577,13 +579,20 @@ namespace Smarthome_.net9
             }
 
             int userId = UserSession.UserID;
+            if (!pendingDashboardPower.Add(deviceID))
+                return;
 
             try
             {
                 bool newStatus = !currentStatus;
-
-                int rows =
-                    await DatabaseHelper.ExecuteNonQueryAsync(
+                bool online = DeviceNetworkSync.UseServer;
+                if (online)
+                {
+                    await DeviceNetworkSync.SetPowerAsync(deviceID, newStatus);
+                }
+                else
+                {
+                    int rows = await DatabaseHelper.ExecuteNonQueryAsync(
 
                     @"UPDATE D
 
@@ -604,83 +613,27 @@ namespace Smarthome_.net9
                     new SqlParameter("@DeviceID", SqlDbType.Int) { Value = deviceID },
                     new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }
                 );
-
-                if (IsDisposed || Disposing || userId != UserSession.UserID)
-                    return;
-
-                if (rows == 0)
-                {
-                    MessageBox.Show(
-                        "Device status has changed " +
-                        "or the device is unavailable.",
-                        "Device Control",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning
-                    );
-                }
-                else
-                {
-                    string deviceName = "Device";
-                    int? deviceRoomId = null;
-
-                    using (DataTable deviceMeta = await DatabaseHelper.ExecuteQueryAsync(
-                        @"SELECT D.DeviceName, D.RoomID
-                          FROM dbo.Devices D
-                          INNER JOIN dbo.Rooms R
-                              ON D.RoomID = R.RoomID
-                          WHERE D.DeviceID = @DeviceID
-                            AND R.UserID = @UserID",
-                        CancellationToken.None,
-                        new SqlParameter("@DeviceID", SqlDbType.Int) { Value = deviceID },
-                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }))
-                    {
-                        if (deviceMeta.Rows.Count > 0)
-                        {
-                            deviceName = Convert.ToString(deviceMeta.Rows[0]["DeviceName"]) ?? "Device";
-                            deviceRoomId = Convert.ToInt32(deviceMeta.Rows[0]["RoomID"]);
-                        }
-                    }
-
-                    await Task.Run(() =>
-                        NotificationService.CreateNotification(
-                            userId,
-                            newStatus ? "Device Turned On" : "Device Turned Off",
-                            $"{deviceName} was turned " + (newStatus ? "ON." : "OFF."),
-                            "Device"));
-
-                    if (SecurityNetworkingService.Instance.IsConnected)
-                    {
-                        _ = SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
-                            deviceID,
-                            deviceRoomId,
-                            deviceName,
-                            newStatus,
-                            isOnline: true,
-                            action: newStatus ? "TURN_ON" : "TURN_OFF",
-                            message: $"{deviceName} was turned {(newStatus ? "ON" : "OFF")}.");
-                    }
-
-                    SafeDashboardBeginInvoke(() =>
-                        AppendDashboardFeed($"[{DateTime.Now:HH:mm:ss}] {deviceName} turned {(newStatus ? "ON" : "OFF")}."));
+                    if (rows == 0)
+                        throw new InvalidOperationException("The device status changed or the device is unavailable.");
+                    NotificationService.CreateNotification(userId, newStatus ? "Device Turned On" : "Device Turned Off",
+                        $"Device was turned {(newStatus ? "ON" : "OFF")}.", "Device");
                 }
 
-                if (!IsDisposed && !Disposing)
-                {
-                    await LoadDeviceOverviewAsync(silentOnError: false, CancellationToken.None);
-                    UpdateSyncStatsBanner();
-                }
+                if (!IsDisposed && userId == UserSession.UserID)
+                    AppendDashboardFeed(online ? "Device power confirmed by server." : "Device power saved locally.");
             }
             catch (Exception ex)
             {
                 if (!IsDisposed && !Disposing)
+                    MessageBox.Show(ex.Message, "Device Control", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                pendingDashboardPower.Remove(deviceID);
+                if (!IsDisposed && !Disposing && userId == UserSession.UserID)
                 {
-                    MessageBox.Show(
-                        "Unable to update device: " +
-                        ex.Message,
-                        "Database Error",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
-                    );
+                    await LoadDeviceOverviewAsync(silentOnError: true, CancellationToken.None);
+                    UpdateSyncStatsBanner();
                 }
             }
         }

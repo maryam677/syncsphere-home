@@ -1,4 +1,4 @@
-﻿
+
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace SmartHomeServer.Networking
 {
-    public class TcpServerService
+    public partial class TcpServerService
     {
         private TcpListener? listener;
         private CancellationTokenSource? cts;
@@ -34,6 +34,8 @@ namespace SmartHomeServer.Networking
             public required string Address { get; init; }
 
             public SemaphoreSlim SendLock { get; } = new(1, 1);
+            public int UserId;
+            public int FailedAuthenticationAttempts;
         }
 
         // =========================
@@ -233,97 +235,6 @@ namespace SmartHomeServer.Networking
 
                 NotifyClientsChanged();
             }
-        }
-
-        // =========================
-        // Process JSON Messages
-        // =========================
-
-        private async Task ProcessMessageAsync(
-            ClientConnection connection,
-            string message,
-            CancellationToken token)
-        {
-            Log($"Received from Client {connection.Id}: {message}");
-
-            string response;
-
-            try
-            {
-                using JsonDocument document =
-                    JsonDocument.Parse(message);
-
-                JsonElement root = document.RootElement;
-
-                if (root.ValueKind != JsonValueKind.Object)
-                    throw new JsonException(
-                        "Expected a JSON object.");
-
-                string? requestId =
-                    root.TryGetProperty("requestId", out var id)
-                        ? id.ToString()
-                        : null;
-
-                string type =
-                    root.TryGetProperty("type", out var typeValue)
-                        ? typeValue.ToString()
-                        : "";
-
-                switch (type)
-                {
-                    case "PING":
-
-                        response = JsonSerializer.Serialize(new
-                        {
-                            type = "PONG",
-                            requestId,
-                            success = true,
-                            message = "Server is online"
-                        });
-
-                        break;
-
-                    case "MESSAGE":
-
-                        response = JsonSerializer.Serialize(new
-                        {
-                            type = "RESPONSE",
-                            requestId,
-                            success = true,
-                            message = "Message received successfully"
-                        });
-
-                        break;
-
-                    default:
-
-                        response = JsonSerializer.Serialize(new
-                        {
-                            type = "RESPONSE",
-                            requestId,
-                            success = false,
-                            message = "Unsupported request type"
-                        });
-
-                        break;
-                }
-            }
-            catch (JsonException)
-            {
-                response = JsonSerializer.Serialize(new
-                {
-                    type = "ERROR",
-                    success = false,
-                    message = "Invalid JSON message"
-                });
-            }
-
-            await SendAsync(
-                connection,
-                response,
-                token).ConfigureAwait(false);
-
-            Log($"Response sent to Client {connection.Id}");
         }
 
         // =========================

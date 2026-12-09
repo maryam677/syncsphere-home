@@ -422,43 +422,46 @@ public partial class RoomsOverviewControl : UserControl
         return card;
     }
 
-    private void SetGroupPower(int roomId, DeviceRecord[] group)
+    private bool groupPowerPending;
+
+    private async void SetGroupPower(int roomId, DeviceRecord[] group)
     {
+        if (groupPowerPending)
+            return;
+
         var online = group.Where(device => device.IsOnline).ToArray();
         if (online.Length == 0)
         {
             MessageBox.Show(this, "These devices are offline.", "Room Devices");
             return;
         }
+
+        groupPowerPending = true;
         try
         {
             bool targetState = online.Any(device => !device.IsOn);
-            RoomRepository.SetPower(roomId, online.Select(device => device.DeviceId), targetState);
-            ReloadRooms();
-            _ = PublishRoomDeviceUpdatesAsync(roomId, online, targetState);
+            var ids = online.Select(device => device.DeviceId);
+            if (DeviceNetworkSync.UseServer)
+            {
+                await DeviceNetworkSync.SetGroupPowerAsync(ids, targetState, roomId);
+                networkNotice = "Room device power confirmed by server.";
+            }
+            else
+            {
+                RoomRepository.SetPower(roomId, ids, targetState);
+                networkNotice = "Room device power saved locally.";
+            }
         }
-        catch (SqlException ex)
+        catch (Exception ex) when (ex is SqlException or IOException or InvalidOperationException or TimeoutException)
         {
-            ShowDatabaseError("Could not update device power.", ex);
+            if (!IsDisposed)
+                MessageBox.Show(this, ex.Message, "Room Devices", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-    }
-
-    private static async Task PublishRoomDeviceUpdatesAsync(int roomId, DeviceRecord[] devicesToPublish, bool isOn)
-    {
-        if (!SecurityNetworkingService.Instance.IsConnected)
-            return;
-
-        foreach (DeviceRecord device in devicesToPublish)
+        finally
         {
-            await SecurityNetworkingService.Instance.SendDeviceUpdateAsync(
-                device.DeviceId,
-                roomId,
-                device.Name,
-                isOn,
-                device.IsOnline,
-                action: isOn ? "TURN_ON" : "TURN_OFF",
-                message: $"{device.Name} in {device.Room.Name} turned {(isOn ? "ON" : "OFF")}.")
-                .ConfigureAwait(false);
+            groupPowerPending = false;
+            if (!IsDisposed && !Disposing)
+                ReloadRooms();
         }
     }
 

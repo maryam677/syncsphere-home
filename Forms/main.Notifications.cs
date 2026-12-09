@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -10,6 +10,9 @@ namespace WinFormsApp2
     public partial class main
     {
         private Label? notificationBadge;
+        private CancellationTokenSource? notificationBadgeLifetime;
+        private bool notificationBadgeRefreshing;
+        private bool notificationBadgeRefreshRequested;
 
         private System.Windows.Forms.Timer?
             notificationBadgeTimer;
@@ -62,6 +65,7 @@ namespace WinFormsApp2
 
             UpdateNotificationBadgePosition();
 
+            notificationBadgeLifetime = new CancellationTokenSource();
             notificationBadgeTimer =
                 new System.Windows.Forms.Timer
                 {
@@ -96,7 +100,7 @@ namespace WinFormsApp2
         {
             UiThreadHelper.RunSafe(this, () =>
             {
-                RefreshNotificationBadge();
+                RefreshNotificationBadge(requireLatest: true);
                 if (pnlNotificationsMenu.Visible)
                     LoadNotificationPopup();
             });
@@ -119,63 +123,67 @@ namespace WinFormsApp2
             notificationBadge.BringToFront();
         }
 
-        private void RefreshNotificationBadge()
+        private async void RefreshNotificationBadge(bool requireLatest = false)
         {
-            if (notificationBadge == null ||
-                notificationBadge.IsDisposed)
+            if (notificationBadge is null || notificationBadge.IsDisposed ||
+                notificationBadgeLifetime is not { } lifetime)
                 return;
 
-            int liveUnsavedCount =
-                SecurityNetworkingService.Instance.GetRecentUnsavedNotifications().Count;
-
-            if (!UserSession.IsLoggedIn)
+            if (notificationBadgeRefreshing)
             {
-                notificationBadge.Text = liveUnsavedCount > 99 ? "99+" : liveUnsavedCount.ToString();
-                notificationBadge.Visible = liveUnsavedCount > 0;
-                if (notificationBadge.Visible)
-                    notificationBadge.BringToFront();
+                notificationBadgeRefreshRequested |= requireLatest;
                 return;
             }
 
+            CancellationToken token = lifetime.Token;
+            notificationBadgeRefreshing = true;
             try
             {
-                object? result =
-                    DatabaseHelper.ExecuteScalar(
+                do
+                {
+                    notificationBadgeRefreshRequested = false;
+                    int userId = UserSession.UserID;
+                    int unreadCount = 0;
+                    if (userId > 0)
+                    {
+                        try
+                        {
+                            object? result = await DatabaseHelper.ExecuteScalarAsync(
+                                """
+                                SELECT COUNT(*) FROM dbo.Notifications
+                                WHERE UserID = @UserID AND IsRead = 0
+                                """, token, new SqlParameter("@UserID", userId));
+                            unreadCount = Convert.ToInt32(result);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine("Notification Badge Error: " + ex.Message);
+                        }
+                    }
 
-                    @"SELECT COUNT(*)
-                      FROM dbo.Notifications
-                      WHERE UserID = @UserID
-                        AND IsRead = 0",
+                    if (token.IsCancellationRequested || IsDisposed || Disposing || notificationBadge.IsDisposed)
+                        return;
 
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                int unreadCount = Convert.ToInt32(result) + liveUnsavedCount;
-
-                notificationBadge.Text =
-                    unreadCount > 99
-                    ? "99+"
-                    : unreadCount.ToString();
-
-                notificationBadge.Visible =
-                    unreadCount > 0;
-
-                notificationBadge.BringToFront();
+                    if (userId != UserSession.UserID)
+                        notificationBadgeRefreshRequested = true;
+                    else
+                    {
+                        unreadCount += SecurityNetworkingService.Instance.GetRecentUnsavedNotifications().Count;
+                        notificationBadge.Text = unreadCount > 99 ? "99+" : unreadCount.ToString();
+                        notificationBadge.Visible = unreadCount > 0;
+                        if (notificationBadge.Visible)
+                            notificationBadge.BringToFront();
+                    }
+                }
+                while (notificationBadgeRefreshRequested);
             }
-            catch (Exception ex)
+            finally
             {
-                notificationBadge.Text = liveUnsavedCount > 99 ? "99+" : liveUnsavedCount.ToString();
-                notificationBadge.Visible = liveUnsavedCount > 0;
-                if (notificationBadge.Visible)
-                    notificationBadge.BringToFront();
-
-                System.Diagnostics.Debug.WriteLine(
-                    "Notification Badge Error: "
-                    + ex.Message
-                );
+                notificationBadgeRefreshing = false;
             }
         }
 
@@ -183,13 +191,19 @@ namespace WinFormsApp2
         {
             NotificationService.NotificationsChanged -= OnNotificationsChanged;
 
+            var lifetime = notificationBadgeLifetime;
+            notificationBadgeLifetime = null;
+            lifetime?.Cancel();
+            lifetime?.Dispose();
+
             if (notificationBadgeTimer != null)
             {
                 notificationBadgeTimer.Stop();
 
                 notificationBadgeTimer.Dispose();
 
-                notificationBadgeTimer = null;
+                notificationBadgeLifetime = new CancellationTokenSource();
+            notificationBadgeTimer = null;
             }
         }
     }

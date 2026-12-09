@@ -7,10 +7,10 @@ namespace WinFormsApp2.Controls;
 
 static class RoomsTheme
 {
-    public static readonly Color Page = Color.FromArgb(10, 15, 38);
-    public static readonly Color Card = Color.FromArgb(16, 26, 54);
-    public static readonly Color CardBorder = Color.FromArgb(38, 54, 96);
-    public static readonly Color CardHover = Color.FromArgb(72, 118, 196);
+    public static readonly Color Page = Color.FromArgb(16, 12, 31);
+    public static readonly Color Card = Color.FromArgb(27, 22, 48);
+    public static readonly Color CardBorder = Color.FromArgb(58, 46, 91);
+    public static readonly Color CardHover = Color.FromArgb(115, 82, 179);
     public static readonly Color Muted = Color.FromArgb(154, 168, 196);
     public static readonly Color Green = Color.FromArgb(46, 214, 132);
     public static readonly Color RingTrack = Color.FromArgb(28, 42, 74);
@@ -405,6 +405,9 @@ public sealed class RoomEnergyChart : Control
 
     public void SetRows(IReadOnlyList<(string Name, double Kwh)> source)
     {
+        if (rows.SequenceEqual(source))
+            return;
+
         rows = source.ToArray();
         Invalidate();
     }
@@ -504,8 +507,13 @@ public sealed class DeviceStatusDonut : Control
 
     public void SetCounts(int active, int inactive)
     {
-        ActiveCount = Math.Max(0, active);
-        InactiveCount = Math.Max(0, inactive);
+        active = Math.Max(0, active);
+        inactive = Math.Max(0, inactive);
+        if (ActiveCount == active && InactiveCount == inactive)
+            return;
+
+        ActiveCount = active;
+        InactiveCount = inactive;
         Invalidate();
     }
 

@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,8 +10,10 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private void LoadWeatherForecast()
+        private async Task LoadWeatherForecastAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             ResetWeatherForecast();
 
             if (!UserSession.IsLoggedIn)
@@ -20,7 +22,7 @@ namespace SmartHome
             try
             {
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT TOP 1
                           ForecastDate,
@@ -39,11 +41,14 @@ namespace SmartHome
 
                       ORDER BY ForecastID DESC",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID",
                         UserSession.UserID
                     )
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                     return;
@@ -126,7 +131,7 @@ namespace SmartHome
                     ? Color.LimeGreen
                     : Color.Silver;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ResetWeatherForecast();
 

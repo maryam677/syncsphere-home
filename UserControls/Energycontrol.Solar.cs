@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Windows.Forms;
@@ -11,8 +11,10 @@ namespace SmartHome
     {
         private decimal? batteryPercentage = null;
 
-        private void LoadSolarBattery()
+        private async Task LoadSolarBatteryAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             batteryPercentage = null;
 
             lblSolarGeneration.Text = "N/A";
@@ -25,7 +27,7 @@ namespace SmartHome
                     return;
 
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT TOP 1
                         SolarGenerationKWh,
@@ -36,11 +38,14 @@ namespace SmartHome
                       ORDER BY ReadingTime DESC,
                                ReadingID DESC",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID",
                         UserSession.UserID
                     )
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                     return;
@@ -89,7 +94,7 @@ namespace SmartHome
                         "Runtime unavailable";
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 batteryPercentage = null;
 

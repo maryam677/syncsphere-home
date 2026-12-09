@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,16 +10,64 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
+        private int deviceListLoadVersion;
+
         // ==========================================
         // LOAD MY DEVICES
         // ==========================================
 
-        private void LoadMyDevices()
+        private async Task LoadMyDevicesAsync()
         {
-            pnlmydev.SuspendLayout();
+            if (EnergyDataUnavailable)
+                return;
 
+            int version = ++deviceListLoadVersion;
+            bool layoutSuspended = false;
             try
             {
+                using DataTable? dt = !UserSession.IsLoggedIn ? null :
+                    await DatabaseHelper.ExecuteQueryAsync(
+
+                    @"SELECT
+                        D.DeviceID,
+                        D.DeviceName,
+                        R.RoomName,
+                        COALESCE(
+                            SUM(E.EnergyKWh), 0
+                        ) AS TotalEnergy,
+                        D.IsOn,
+                        D.IsOnline
+
+                      FROM dbo.Devices D
+
+                      INNER JOIN dbo.Rooms R
+                          ON D.RoomID = R.RoomID
+
+                      LEFT JOIN dbo.EnergyReadings E
+                          ON D.DeviceID = E.DeviceID
+
+                      WHERE R.UserID = @UserID
+
+                      GROUP BY
+                          D.DeviceID,
+                          D.DeviceName,
+                          R.RoomName,
+                          D.IsOn,
+                          D.IsOnline
+
+                      ORDER BY D.DeviceID",
+
+                    energyDataToken, new SqlParameter(
+                        "@UserID",
+                        UserSession.UserID
+                    )
+                );
+
+                if (EnergyDataUnavailable || version != deviceListLoadVersion)
+                    return;
+
+                pnlmydev.SuspendLayout();
+                layoutSuspended = true;
                 // Remove old static controls
 
                 while (pnlmydev.Controls.Count > 0)
@@ -91,50 +139,12 @@ namespace SmartHome
 
                 pnlmydev.Controls.Add(addButton);
 
-                if (!UserSession.IsLoggedIn)
+                if (dt == null)
                     return;
 
                 // ==================================
                 // LOAD DEVICES FROM DATABASE
                 // ==================================
-
-                using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
-
-                    @"SELECT
-                        D.DeviceID,
-                        D.DeviceName,
-                        R.RoomName,
-                        COALESCE(
-                            SUM(E.EnergyKWh), 0
-                        ) AS TotalEnergy,
-                        D.IsOn,
-                        D.IsOnline
-
-                      FROM dbo.Devices D
-
-                      INNER JOIN dbo.Rooms R
-                          ON D.RoomID = R.RoomID
-
-                      LEFT JOIN dbo.EnergyReadings E
-                          ON D.DeviceID = E.DeviceID
-
-                      WHERE R.UserID = @UserID
-
-                      GROUP BY
-                          D.DeviceID,
-                          D.DeviceName,
-                          R.RoomName,
-                          D.IsOn,
-                          D.IsOnline
-
-                      ORDER BY D.DeviceID",
-
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
 
                 // ==================================
                 // CONNECTED DEVICES COUNT
@@ -471,7 +481,7 @@ namespace SmartHome
                 scrollPanel.AutoScrollMinSize =
                     new Size(0, totalHeight);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ReportEnergyReadError(
                     "Unable to load devices: " +
@@ -480,9 +490,8 @@ namespace SmartHome
             }
             finally
             {
-                pnlmydev.ResumeLayout();
-
-                pnlmydev.Invalidate();
+                if (layoutSuspended && !EnergyDataUnavailable)
+                    pnlmydev.ResumeLayout();
             }
         }
 
@@ -521,7 +530,7 @@ namespace SmartHome
         // UPDATE DEVICE STATUS
         // ==========================================
 
-        private void ToggleEnergyDevice(
+        private async void ToggleEnergyDevice(
             int deviceID,
             bool currentStatus)
         {
@@ -576,11 +585,14 @@ namespace SmartHome
                     );
                 }
 
-                LoadMyDevices();
+                await LoadMyDevicesAsync();
+            }
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested)
+            {
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
+                ReportEnergyReadError(
                     "Unable to update device: " +
                     ex.Message
                 );

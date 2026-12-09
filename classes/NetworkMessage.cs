@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
@@ -92,6 +92,10 @@ namespace WinFormsApp2.classes
         [JsonPropertyName("timestamp")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Timestamp { get; set; }
+
+        [JsonPropertyName("details")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, int>? Details { get; set; }
 
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalData { get; set; }

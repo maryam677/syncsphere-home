@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,8 +10,10 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private void LoadPeakUsage()
+        private async Task LoadPeakUsageAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             ResetPeakUsage();
 
             if (!UserSession.IsLoggedIn)
@@ -20,7 +22,7 @@ namespace SmartHome
             try
             {
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT TOP 1
 
@@ -51,7 +53,7 @@ namespace SmartHome
                           PeakEnergy DESC,
                           PeakHour ASC",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID",
                         UserSession.UserID),
 
@@ -63,6 +65,9 @@ namespace SmartHome
                         "@Tomorrow",
                         DateTime.Today.AddDays(1))
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                     return;
@@ -94,7 +99,7 @@ namespace SmartHome
                 lblPeakEnergy.ForeColor =
                     Color.LimeGreen;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ResetPeakUsage();
 

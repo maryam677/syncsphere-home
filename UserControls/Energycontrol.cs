@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -19,10 +19,17 @@ namespace SmartHome{
         private readonly Font deviceNameFont = new("Segoe UI", 10);
         private readonly Font deviceHeadingFont = new("Segoe UI", 12);
         private readonly Font rankingHeadingFont = new("Segoe UI", 12, FontStyle.Bold);
+        private readonly Font roomGridFont = new("Segoe UI", 9.5f);
+        private readonly Font roomGridHeadingFont = new("Segoe UI", 9.5f, FontStyle.Bold);
         private readonly System.Windows.Forms.Timer clockTimer;
+        private readonly CancellationTokenSource energyDataLifetime = new();
+        private readonly CancellationToken energyDataToken;
+        private bool loadingEnergyData;
+        private bool EnergyDataUnavailable => energyDataToken.IsCancellationRequested || IsDisposed || Disposing;
 
         public Energycontrol()
         {
+            energyDataToken = energyDataLifetime.Token;
             InitializeComponent();
             lblene.Text += " · Includes simulated usage";
 
@@ -31,8 +38,13 @@ namespace SmartHome{
                 if (IsDisposed || Disposing)
                     return;
 
-                lbldate.Text = DateTime.Now.ToString("ddd, MMM d, yyyy");
-                lbltime.Text = DateTime.Now.ToString("hh:mm tt");
+                DateTime now = DateTime.Now;
+                string date = now.ToString("ddd, MMM d, yyyy");
+                string time = now.ToString("hh:mm tt");
+                if (lbldate.Text != date)
+                    lbldate.Text = date;
+                if (lbltime.Text != time)
+                    lbltime.Text = time;
             };
 
             updateClock();
@@ -46,16 +58,19 @@ namespace SmartHome{
             {
                 clockTimer.Stop();
                 clockTimer.Dispose();
+                energyDataLifetime.Cancel();
+                energyDataLifetime.Dispose();
                 DisposeEnergyReportModule();
                 deviceSmallFont.Dispose();
                 deviceNameFont.Dispose();
                 deviceHeadingFont.Dispose();
                 rankingHeadingFont.Dispose();
+                roomGridFont.Dispose();
+                roomGridHeadingFont.Dispose();
             };
 
-            this.DoubleBuffered = true; 
-
-            LoadRoomsGrid();
+            DoubleBuffered = true;
+            ConfigureRoomEnergyGrid();
 
             AddPanelHoverEffect(pnluse);
             AddPanelHoverEffect(pnlTotalEnergy);
@@ -133,14 +148,16 @@ namespace SmartHome{
                 }
             };
         }
-        private void LoadEnergySummary()
+        private async Task LoadEnergySummaryAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             if (!UserSession.IsLoggedIn)
                 return;
 
             try
             {
-                using DataTable dt = DatabaseHelper.ExecuteQuery(
+                using DataTable dt = await DatabaseHelper.ExecuteQueryAsync(
                     @"SELECT
                 COALESCE(SUM(
                     CASE
@@ -174,8 +191,11 @@ namespace SmartHome{
                   S.CO2Factor,
                   S.CurrencyCode",
 
-                    new SqlParameter("@UserID", UserSession.UserID)
+                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                 {
@@ -217,15 +237,14 @@ namespace SmartHome{
 
                 label4.Text = $"{co2Emissions:F2} kg";
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ReportEnergyReadError(
                     "Unable to load energy summary: " + ex.Message);
             }
         }
-        private void LoadRoomsGrid()
+        private void ConfigureRoomEnergyGrid()
         {
-            
             dgvRooms.Columns.Clear();
             dgvRooms.RowTemplate.Height = 40;
 
@@ -238,6 +257,31 @@ namespace SmartHome{
             dgvRooms.AllowUserToAddRows = false;
             dgvRooms.ReadOnly = true;
 
+            dgvRooms.BackgroundColor = Color.FromArgb(16, 24, 56);
+            dgvRooms.BorderStyle = BorderStyle.None;
+            dgvRooms.GridColor = Color.FromArgb(35, 48, 95);
+            dgvRooms.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            dgvRooms.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvRooms.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dgvRooms.EnableHeadersVisualStyles = false;
+
+            dgvRooms.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(24, 34, 75);
+            dgvRooms.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(130, 170, 255);
+            dgvRooms.ColumnHeadersDefaultCellStyle.Font = roomGridHeadingFont;
+            dgvRooms.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+
+            dgvRooms.DefaultCellStyle.BackColor = Color.FromArgb(16, 24, 56);
+            dgvRooms.DefaultCellStyle.ForeColor = Color.White;
+            dgvRooms.DefaultCellStyle.Font = roomGridFont;
+            dgvRooms.DefaultCellStyle.SelectionBackColor = Color.FromArgb(45, 65, 135);
+            dgvRooms.DefaultCellStyle.SelectionForeColor = Color.White;
+        }
+
+        private async Task LoadRoomsGridAsync()
+        {
+            if (EnergyDataUnavailable)
+                return;
+
             decimal totalEnergy = 0;
             decimal totalCost = 0;
             int totalDevices = 0;
@@ -245,7 +289,7 @@ namespace SmartHome{
 
             try
             {
-                using DataTable dt = DatabaseHelper.ExecuteQuery(
+                using DataTable dt = await DatabaseHelper.ExecuteQueryAsync(
                     @"SELECT
               R.RoomName,
               COUNT(DISTINCT D.DeviceID) AS DeviceCount,
@@ -266,9 +310,13 @@ namespace SmartHome{
                    S.CurrencyCode
           ORDER BY R.RoomName",
 
-                    new SqlParameter("@UserID", UserSession.UserID)
+                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
                 );
 
+                if (EnergyDataUnavailable)
+                    return;
+
+                dgvRooms.Rows.Clear();
                 foreach (DataRow row in dt.Rows)
                 {
                     decimal energy =
@@ -297,11 +345,17 @@ namespace SmartHome{
                     totalDevices += devices;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (EnergyDataUnavailable)
+                    return;
+                dgvRooms.Rows.Clear();
                 ReportEnergyReadError(
                     "Unable to load room energy: " + ex.Message);
             }
+
+            if (EnergyDataUnavailable)
+                return;
 
             dgvRooms.Rows.Add(
                 "Total",
@@ -311,33 +365,10 @@ namespace SmartHome{
             );
 
 
-            dgvRooms.BackgroundColor = Color.FromArgb(16, 24, 56);
-            dgvRooms.BorderStyle = BorderStyle.None;
-            dgvRooms.GridColor = Color.FromArgb(35, 48, 95);
-            dgvRooms.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
-            dgvRooms.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            dgvRooms.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            dgvRooms.EnableHeadersVisualStyles = false;
-
-           
-            dgvRooms.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(24, 34, 75);
-            dgvRooms.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(130, 170, 255);
-            dgvRooms.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            dgvRooms.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
-
-            
-            dgvRooms.DefaultCellStyle.BackColor = Color.FromArgb(16, 24, 56);
-            dgvRooms.DefaultCellStyle.ForeColor = Color.White;
-            dgvRooms.DefaultCellStyle.Font = new Font("Segoe UI", 9.5f);
-            dgvRooms.DefaultCellStyle.SelectionBackColor = Color.FromArgb(45, 65, 135);
-            dgvRooms.DefaultCellStyle.SelectionForeColor = Color.White;
-           
-
-            
             DataGridViewRow totalRow = dgvRooms.Rows[dgvRooms.Rows.Count - 1];
             totalRow.DefaultCellStyle.BackColor = Color.FromArgb(26, 38, 84);
             totalRow.DefaultCellStyle.ForeColor = Color.FromArgb(56, 217, 245);
-            totalRow.DefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            totalRow.DefaultCellStyle.Font = roomGridHeadingFont;
         }
 
        
@@ -479,49 +510,76 @@ namespace SmartHome{
 
         }
 
-        private void Energycontrol_Load(object sender, EventArgs e)
+        private async void Energycontrol_Load(object sender, EventArgs e)
         {
-            LoadEnergySummary();
-            LoadMonthlyEnergy();
-            LoadEcoMode();
-            LoadSolarBattery();
-            LoadTopDevices();
-            LoadMyDevices();
-            LoadWeatherForecast();
-            LoadMonthlySummary();
-            LoadPeakUsage();
-            LoadEnergyChanges();
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime || loadingEnergyData)
+                return;
 
+            loadingEnergyData = true;
+            try
+            {
+                await LoadRoomsGridAsync();
+                await LoadEnergySummaryAsync();
+                await LoadMonthlyEnergyAsync();
+                await LoadEcoModeAsync();
+                await LoadSolarBatteryAsync();
+                await LoadTopDevicesAsync();
+                if (!EnergyDataUnavailable)
+                    await LoadMyDevicesAsync();
+                await LoadWeatherForecastAsync();
+                await LoadMonthlySummaryAsync();
+                await LoadPeakUsageAsync();
+                await LoadEnergyChangesAsync();
+            }
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                loadingEnergyData = false;
+            }
         }
 
         private bool refreshingSimulatedEnergy;
 
-        internal void RefreshSimulatedEnergy()
+        internal async void RefreshSimulatedEnergy()
         {
-            if (!UserSession.IsLoggedIn)
+            if (EnergyDataUnavailable || !UserSession.IsLoggedIn || loadingEnergyData || refreshingSimulatedEnergy)
                 return;
 
             refreshingSimulatedEnergy = true;
             try
             {
-                LoadEnergySummary();
-                LoadMonthlyEnergy();
-                LoadMonthlySummary();
-                LoadPeakUsage();
-                LoadEnergyChanges();
-                LoadTopDevices();
+                await LoadEnergySummaryAsync();
+                await LoadMonthlyEnergyAsync();
+                await LoadMonthlySummaryAsync();
+                await LoadPeakUsageAsync();
+                await LoadEnergyChangesAsync();
+                await LoadTopDevicesAsync();
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 int roomRow = dgvRooms.FirstDisplayedScrollingRowIndex;
-                LoadRoomsGrid();
+                await LoadRoomsGridAsync();
+                if (EnergyDataUnavailable)
+                    return;
+
                 if (roomRow >= 0 && roomRow < dgvRooms.Rows.Count)
                     dgvRooms.FirstDisplayedScrollingRowIndex = roomRow;
 
                 var oldList = pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll);
                 Point offset = oldList?.AutoScrollPosition ?? Point.Empty;
-                LoadMyDevices();
+                await LoadMyDevicesAsync();
+                if (EnergyDataUnavailable)
+                    return;
+
                 var newList = pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll);
                 if (newList is not null)
                     newList.AutoScrollPosition = new Point(-offset.X, -offset.Y);
+            }
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested)
+            {
             }
             finally
             {
@@ -532,6 +590,9 @@ namespace SmartHome{
         private void ReportEnergyReadError(string message, string title = "",
             MessageBoxButtons buttons = MessageBoxButtons.OK, MessageBoxIcon icon = MessageBoxIcon.None)
         {
+            if (EnergyDataUnavailable)
+                return;
+
             if (refreshingSimulatedEnergy)
                 System.Diagnostics.Debug.WriteLine(message);
             else
@@ -574,13 +635,13 @@ namespace SmartHome{
                 if (rows == 0)
                     throw new Exception("Energy settings not found.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 isLoadingEco = true;
                 chkeco.Checked = !chkeco.Checked;
                 isLoadingEco = false;
 
-                MessageBox.Show("Error: " + ex.Message);
+                ReportEnergyReadError("Error: " + ex.Message);
             }
         }
 
@@ -604,20 +665,25 @@ namespace SmartHome{
             }
         }
 
-        private void LoadEcoMode()
+        private async Task LoadEcoModeAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             isLoadingEco = true;
             chkeco.Enabled = false;
 
             try
             {
-                object result = DatabaseHelper.ExecuteScalar(
+                object? result = await DatabaseHelper.ExecuteScalarAsync(
                     @"SELECT IsEcoModeEnabled
                      FROM dbo.EnergySettings
                      WHERE UserID = @UserID",
 
-                    new SqlParameter("@UserID", UserSession.UserID)
+                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (result != null && result != DBNull.Value)
                 {
@@ -630,9 +696,9 @@ namespace SmartHome{
                     lblactive.Text = "Unavailable";
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                MessageBox.Show("Error: " + ex.Message);
+                ReportEnergyReadError("Error: " + ex.Message);
             }
             finally
             {
@@ -733,8 +799,10 @@ namespace SmartHome{
         private string[] energyMonths = new string[6];
         private float[] energyValues = new float[6];
 
-        private void LoadMonthlyEnergy()
+        private async Task LoadMonthlyEnergyAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             if (!UserSession.IsLoggedIn)
                 return;
 
@@ -742,17 +810,13 @@ namespace SmartHome{
                 DateTime.Today.Year,
                 DateTime.Today.Month, 1).AddMonths(-5);
 
-            for (int i = 0; i < 6; i++)
-            {
-                energyMonths[i] =
-                    firstMonth.AddMonths(i).ToString("MMM");
-
-                energyValues[i] = 0;
-            }
+            string[] monthLabels = Enumerable.Range(0, 6)
+                .Select(i => firstMonth.AddMonths(i).ToString("MMM")).ToArray();
+            float[] monthlyValues = new float[6];
 
             try
             {
-                using DataTable dt = DatabaseHelper.ExecuteQuery(
+                using DataTable dt = await DatabaseHelper.ExecuteQueryAsync(
                     @"SELECT
                   YEAR(E.ReadingTime) AS ReadingYear,
                   MONTH(E.ReadingTime) AS ReadingMonth,
@@ -768,10 +832,13 @@ namespace SmartHome{
               GROUP BY YEAR(E.ReadingTime),
                        MONTH(E.ReadingTime)",
 
-                    new SqlParameter("@UserID", UserSession.UserID),
+                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID),
                     new SqlParameter("@StartDate", firstMonth),
                     new SqlParameter("@EndDate", firstMonth.AddMonths(6))
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 foreach (DataRow row in dt.Rows)
                 {
@@ -784,14 +851,19 @@ namespace SmartHome{
 
                     if (index >= 0 && index < 6)
                     {
-                        energyValues[index] =
+                        monthlyValues[index] =
                             Convert.ToSingle(row["TotalEnergy"]);
                     }
                 }
 
-                pnlchart.Invalidate();
+                if (!energyValues.SequenceEqual(monthlyValues) || !energyMonths.SequenceEqual(monthLabels))
+                {
+                    energyValues = monthlyValues;
+                    energyMonths = monthLabels;
+                    pnlchart.Invalidate();
+                }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ReportEnergyReadError(
                     "Unable to load monthly energy: " + ex.Message);

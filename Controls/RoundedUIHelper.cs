@@ -44,7 +44,12 @@ namespace WinFormsApp2.Controls
         internal static void ApplyToForm(Form form, bool popup = false)
         {
             if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
-                form.Load += (_, _) => Watch(form, popup);
+                form.Load += (_, _) =>
+                {
+                    form.SuspendLayout();
+                    try { Watch(form, popup); }
+                    finally { form.ResumeLayout(); }
+                };
         }
 
         private static void Watch(Control control, bool popup)
@@ -53,6 +58,7 @@ namespace WinFormsApp2.Controls
                 return;
 
             watched.Add(control, new object());
+            ApplyPalette(control);
             // Composite WinForms controls own the layout of their embedded editors.
             if (control is UpDownBase or DateTimePicker or DataGridView or ToolStrip)
                 return;
@@ -80,6 +86,47 @@ namespace WinFormsApp2.Controls
                     Apply(button, ButtonRadius);
                     break;
             }
+        }
+
+        private static void ApplyPalette(Control control)
+        {
+            if (SystemInformation.HighContrast)
+                return;
+
+            Color background = control.BackColor;
+            Color surface = background.ToArgb() switch
+            {
+                unchecked((int)0xFF0A0F26) => Color.FromArgb(16, 12, 31),
+                unchecked((int)0xFF141B3B) => Color.FromArgb(27, 22, 48),
+                unchecked((int)0xFF252A50) => Color.FromArgb(38, 30, 65),
+                unchecked((int)0xFF263052) => Color.FromArgb(44, 35, 72),
+                _ => background
+            };
+            if (surface.ToArgb() != background.ToArgb())
+                control.BackColor = surface;
+
+            if (control is Button { FlatStyle: FlatStyle.Flat, UseVisualStyleBackColor: false } button &&
+                button.Image is null && button.BackgroundImage is null && surface.A == 255 &&
+                !surface.IsSystemColor && surface.GetBrightness() < .6f)
+            {
+                if (button.FlatAppearance.MouseOverBackColor.IsEmpty)
+                    button.FlatAppearance.MouseOverBackColor = BlendSurface(surface, Color.White, 13);
+                if (button.FlatAppearance.MouseDownBackColor.IsEmpty)
+                    button.FlatAppearance.MouseDownBackColor = BlendSurface(surface, Color.Black, 16);
+            }
+
+            if (control is DataGridView grid && grid.SelectionMode == DataGridViewSelectionMode.FullRowSelect &&
+                grid.DefaultCellStyle.SelectionBackColor == SystemColors.Highlight)
+            {
+                grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(86, 59, 143);
+                grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            }
+        }
+
+        private static Color BlendSurface(Color start, Color end, int percent)
+        {
+            int Mix(int from, int to) => from + (to - from) * percent / 100;
+            return Color.FromArgb(Mix(start.R, end.R), Mix(start.G, end.G), Mix(start.B, end.B));
         }
 
         private static bool IsCard(Panel panel) =>
@@ -111,6 +158,7 @@ namespace WinFormsApp2.Controls
             private readonly Control control;
             private readonly NativeSurfacePaint? nativePaint;
             private GraphicsPath? corners;
+            private GraphicsPath? buttonBorder;
             private Rectangle[] cornerContent = [];
             private int radius;
             private bool clip;
@@ -141,6 +189,7 @@ namespace WinFormsApp2.Controls
                 {
                     nativePaint?.Detach();
                     corners?.Dispose();
+                    buttonBorder?.Dispose();
                 };
             }
 
@@ -159,13 +208,20 @@ namespace WinFormsApp2.Controls
             {
                 corners?.Dispose();
                 corners = null;
+                buttonBorder?.Dispose();
+                buttonBorder = null;
                 var bounds = new RectangleF(0, 0, control.Width, control.Height);
                 if (bounds.Width > 0 && bounds.Height > 0)
                 {
                     float scaled = ScaleRadius(control, radius);
-                    corners = CreatePath(bounds, scaled);
-                    // Fill the area between the original window and the rounded outline.
-                    corners.AddRectangle(RectangleF.Inflate(bounds, 2, 2));
+                    if (control is Button)
+                        buttonBorder = CreatePath(new RectangleF(.7f, .7f, bounds.Width - 1.4f, bounds.Height - 1.4f),
+                            Math.Max(0, scaled - 1));
+                    else
+                    {
+                        corners = CreatePath(bounds, scaled);
+                        corners.AddRectangle(RectangleF.Inflate(bounds, 2, 2));
+                    }
                     if (clip)
                     {
                         // Leave a narrow edge for antialiasing inside the native window region.
@@ -215,7 +271,7 @@ namespace WinFormsApp2.Controls
 
             private void PaintButtonBorder(Button button, int borderWidth, Graphics graphics)
             {
-                if (button.Width < 3 || button.Height < 3)
+                if (buttonBorder is null || button.Width < 3 || button.Height < 3)
                     return;
                 Color border = button.FlatAppearance.BorderColor;
                 if (border.IsEmpty)
@@ -224,10 +280,8 @@ namespace WinFormsApp2.Controls
                     border = Color.FromArgb(opacity, button.ForeColor);
                 }
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using var path = CreatePath(new RectangleF(.7f, .7f, button.Width - 1.4f, button.Height - 1.4f),
-                    Math.Max(0, ScaleRadius(button, radius) - 1));
                 using var pen = new Pen(border, Math.Max(1, ScalePixels(button, borderWidth)));
-                graphics.DrawPath(pen, path);
+                graphics.DrawPath(pen, buttonBorder);
             }
         }
 

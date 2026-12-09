@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 
 namespace WinFormsApp2.classes
@@ -10,6 +10,15 @@ namespace WinFormsApp2.classes
 
         public TcpClientService Client => TcpClientService.Instance;
         public bool IsConnected => Client.IsConnected;
+        public bool IsAuthenticated => Client.IsAuthenticated;
+
+        public Task AuthenticateAsync(string password, CancellationToken cancellationToken = default)
+        {
+            if (!UserSession.IsLoggedIn)
+                throw new InvalidOperationException("Sign in before authenticating the server connection.");
+
+            return Client.AuthenticateAsync(UserSession.Email, password, cancellationToken);
+        }
 
         public event Action<bool, string>? ConnectionStatusChanged
         {
@@ -42,6 +51,9 @@ namespace WinFormsApp2.classes
 
         public Task ReconnectAsync()
             => Client.ReconnectAsync();
+
+        public Task<NetworkMessage> RequestAsync(NetworkMessage message, CancellationToken cancellationToken = default)
+            => Client.RequestAsync(message, cancellationToken);
 
         public Task SendAsync(NetworkMessage message)
             => Client.SendAsync(message);

@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Data;
 using System.Drawing;
@@ -10,8 +10,10 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private void LoadEnergyChanges()
+        private async Task LoadEnergyChangesAsync()
         {
+            if (EnergyDataUnavailable)
+                return;
             ResetEnergyChanges();
 
             if (!UserSession.IsLoggedIn)
@@ -37,7 +39,7 @@ namespace SmartHome
                     thisMonth.AddMonths(1);
 
                 using DataTable dt =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT
 
@@ -79,7 +81,7 @@ namespace SmartHome
 
                         AND E.ReadingTime < @NextMonth",
 
-                    new SqlParameter(
+                    energyDataToken, new SqlParameter(
                         "@UserID", UserSession.UserID),
 
                     new SqlParameter(
@@ -100,6 +102,9 @@ namespace SmartHome
                     new SqlParameter(
                         "@NextMonth", nextMonth)
                 );
+
+                if (EnergyDataUnavailable)
+                    return;
 
                 if (dt.Rows.Count == 0)
                     return;
@@ -165,7 +170,7 @@ namespace SmartHome
                     ""
                 );
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ResetEnergyChanges();
 

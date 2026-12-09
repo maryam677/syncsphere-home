@@ -1,131 +1,86 @@
-﻿using System;
-using System.Collections.Concurrent;
-using System.Threading.Tasks;
+using System.Text.Json;
 
-namespace WinFormsApp2.classes
+namespace WinFormsApp2.classes;
+
+internal static class DeviceNetworkSync
 {
-    internal sealed record DeviceControlSendResult(bool Sent, string? WarningMessage);
-
-    internal static class DeviceNetworkSync
+    internal static bool UseServer
     {
-        private static readonly ConcurrentDictionary<string, int> _pendingRequests = new();
-        private static bool _initialized;
-        private static readonly object _initLock = new();
-
-        public static event Action<int, bool>? DeviceUpdated;
-        public static event Action<string>? CommandFailed;
-
-        public static void EnsureInitialized()
+        get
         {
-            if (_initialized) return;
-            lock (_initLock)
-            {
-                if (_initialized) return;
-                TcpClientService.Instance.StructuredMessageReceived += OnStructuredMessageReceived;
-                _initialized = true;
-            }
+            var network = NetworkManager.Instance;
+            if (network.IsConnected && !network.IsAuthenticated)
+                throw new InvalidOperationException("Authenticate the server connection before controlling devices.");
+            return network.IsAuthenticated;
         }
+    }
 
-        public static async Task<DeviceControlSendResult> SendDeviceControlAsync(int deviceId, bool isOn)
+    internal static async Task SetPowerAsync(int deviceId, bool isOn, int? roomId = null,
+        CancellationToken token = default)
+    {
+        await SendCommandAsync(new NetworkMessage
         {
-            EnsureInitialized();
+            Type = "DEVICE_CONTROL",
+            RequestId = Guid.NewGuid().ToString("N"),
+            DeviceId = deviceId,
+            RoomId = roomId,
+            IsOn = isOn
+        }, token).ConfigureAwait(false);
+    }
 
-            if (!TcpClientService.Instance.IsConnected)
-            {
-                return new DeviceControlSendResult(
-                    false,
-                    "Saved locally, but server is offline (DEVICE_CONTROL not sent).");
-            }
-
-            string requestId = Guid.NewGuid().ToString("N");
-            string stateText = isOn ? "ON" : "OFF";
-
-            var message = new NetworkMessage
-            {
-                Type = "DEVICE_CONTROL",
-                RequestId = requestId,
-                DeviceId = deviceId,
-                Action = stateText,
-                Status = stateText
-            };
-
+    internal static async Task SetGroupPowerAsync(IEnumerable<int> ids, bool isOn, int? roomId = null)
+    {
+        int confirmed = 0;
+        foreach (int id in ids)
+        {
             try
             {
-                _pendingRequests[requestId] = deviceId;
-                await TcpClientService.Instance.SendAsync(message);
-                return new DeviceControlSendResult(true, null);
+                await SetPowerAsync(id, isOn, roomId).ConfigureAwait(false);
+                confirmed++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
             {
-                _pendingRequests.TryRemove(requestId, out _);
-                return new DeviceControlSendResult(
-                    false,
-                    $"Saved locally, but failed to send command to server: {ex.Message}");
+                throw new InvalidOperationException($"{confirmed} device(s) confirmed. {ex.Message}", ex);
             }
         }
+    }
 
-        private static void OnStructuredMessageReceived(NetworkMessage msg)
+    internal static async Task<LightingResult> ChangeLightingAsync(LightingChange change, CancellationToken token)
+    {
+        var values = new Dictionary<string, JsonElement>();
+        if (change.Brightness is { } brightness) values["brightness"] = JsonSerializer.SerializeToElement(brightness);
+        if (change.Color is { } color) values["color"] = JsonSerializer.SerializeToElement(color);
+        if (change.ExpectedPower is { } power) values["expectedPower"] = JsonSerializer.SerializeToElement(power);
+        if (change.ExpectedLevel is { } level) values["expectedLevel"] = JsonSerializer.SerializeToElement(level);
+        if (change.ExpectedColor is { } expectedColor) values["expectedColor"] = JsonSerializer.SerializeToElement(expectedColor);
+
+        NetworkMessage reply = await SendCommandAsync(new NetworkMessage
         {
-            if (msg == null || string.IsNullOrWhiteSpace(msg.Type))
-                return;
+            Type = "LIGHTING_CONTROL",
+            RequestId = Guid.NewGuid().ToString("N"),
+            DeviceId = change.DeviceId,
+            RoomId = change.RoomId,
+            IsOn = change.On,
+            Action = change.Action.ToString(),
+            AdditionalData = values
+        }, token).ConfigureAwait(false);
 
-            string type = msg.Type.Trim().ToUpperInvariant();
+        if (reply.Details is not { } details || !details.TryGetValue("matched", out int matched) ||
+            !details.TryGetValue("online", out int online) || !details.TryGetValue("eligible", out int eligible) ||
+            !details.TryGetValue("changed", out int changed))
+            throw new InvalidOperationException("The server did not return updated lighting details. Refresh before trying again.");
 
-            if (!string.IsNullOrWhiteSpace(msg.RequestId))
-                _pendingRequests.TryRemove(msg.RequestId, out _);
+        return new LightingResult(matched, online, eligible, changed);
+    }
 
-            if (msg.Success == false && (type == "DEVICE_CONTROL" || type == "DEVICE_UPDATE" || type == "ERROR"))
-            {
-                string errorText = msg.Message ?? msg.Content ?? "Server rejected the device command.";
-                CommandFailed?.Invoke(errorText);
-                return;
-            }
+    private static async Task<NetworkMessage> SendCommandAsync(NetworkMessage message, CancellationToken token)
+    {
+        NetworkMessage reply = await NetworkManager.Instance.RequestAsync(message, token).ConfigureAwait(false);
+        if (reply.Success != true)
+            throw new InvalidOperationException(reply.Message ?? "The server rejected this command.");
 
-            if (type != "DEVICE_UPDATE" || msg.DeviceId is not int deviceId || deviceId <= 0)
-                return;
-
-            string? rawState = msg.Status ?? msg.Action ?? msg.Content;
-            if (!TryParsePowerState(rawState, out bool isOn))
-                return;
-
-            try
-            {
-                if (UserSession.UserID > 0)
-                    DeviceRepository.SyncPowerFromNetwork(deviceId, isOn);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Network sync DB error for DeviceID={deviceId}: {ex.Message}");
-            }
-
-            DeviceUpdated?.Invoke(deviceId, isOn);
-        }
-
-        private static bool TryParsePowerState(string? raw, out bool isOn)
-        {
-            isOn = false;
-            if (string.IsNullOrWhiteSpace(raw))
-                return false;
-
-            switch (raw.Trim().ToUpperInvariant())
-            {
-                case "ON":
-                case "TRUE":
-                case "1":
-                case "TURN_ON":
-                    isOn = true;
-                    return true;
-
-                case "OFF":
-                case "FALSE":
-                case "0":
-                case "TURN_OFF":
-                    isOn = false;
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
+        if (UserSession.IsLoggedIn)
+            NotificationService.NotifyNotificationsChanged(UserSession.UserID);
+        return reply;
     }
 }
