@@ -29,25 +29,25 @@
         private void InitializeComponent()
         {
             pnlHeader = new Panel();
-            lblTitle = new Label();
             lblSubtitle = new Label();
+            lblTitle = new Label();
             pnlConnection = new Panel();
-            lblPort = new Label();
-            txtPort = new TextBox();
-            btnStartServer = new Button();
-            btnStopServer = new Button();
             lblServerStatus = new Label();
+            btnStopServer = new Button();
+            btnStartServer = new Button();
+            txtPort = new TextBox();
+            lblPort = new Label();
             pnlClients = new Panel();
-            lblClientsTitle = new Label();
-            lblClientCount = new Label();
             lstClients = new ListBox();
+            lblClientCount = new Label();
+            lblClientsTitle = new Label();
             pnlActivityLog = new Panel();
-            lblActivityTitle = new Label();
             rtbServerLog = new RichTextBox();
+            lblActivityTitle = new Label();
             pnlBroadcast = new Panel();
-            lblBroadcastTitle = new Label();
-            txtBroadcastMessage = new TextBox();
             btnBroadcast = new Button();
+            txtBroadcastMessage = new TextBox();
+            lblBroadcastTitle = new Label();
             pnlHeader.SuspendLayout();
             pnlConnection.SuspendLayout();
             pnlClients.SuspendLayout();
@@ -66,6 +66,15 @@
             pnlHeader.Size = new Size(1105, 85);
             pnlHeader.TabIndex = 0;
             // 
+            // lblSubtitle
+            // 
+            lblSubtitle.AutoSize = true;
+            lblSubtitle.Location = new Point(24, 53);
+            lblSubtitle.Name = "lblSubtitle";
+            lblSubtitle.Size = new Size(269, 23);
+            lblSubtitle.TabIndex = 2;
+            lblSubtitle.Text = "Network Management Dashboard";
+            // 
             // lblTitle
             // 
             lblTitle.AutoSize = true;
@@ -75,15 +84,6 @@
             lblTitle.Size = new Size(364, 50);
             lblTitle.TabIndex = 1;
             lblTitle.Text = "Smart Home Server";
-            // 
-            // lblSubtitle
-            // 
-            lblSubtitle.AutoSize = true;
-            lblSubtitle.Location = new Point(24, 53);
-            lblSubtitle.Name = "lblSubtitle";
-            lblSubtitle.Size = new Size(269, 23);
-            lblSubtitle.TabIndex = 2;
-            lblSubtitle.Text = "Network Management Dashboard";
             // 
             // pnlConnection
             // 
@@ -99,41 +99,16 @@
             pnlConnection.Size = new Size(940, 110);
             pnlConnection.TabIndex = 1;
             // 
-            // lblPort
+            // lblServerStatus
             // 
-            lblPort.AutoSize = true;
-            lblPort.BackColor = Color.FromArgb(20, 27, 59);
-            lblPort.Font = new Font("Segoe UI", 10.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblPort.Location = new Point(20, 25);
-            lblPort.Name = "lblPort";
-            lblPort.Size = new Size(53, 25);
-            lblPort.TabIndex = 0;
-            lblPort.Text = "\tPort:";
-            // 
-            // txtPort
-            // 
-            txtPort.BackColor = Color.FromArgb(38, 48, 82);
-            txtPort.BorderStyle = BorderStyle.FixedSingle;
-            txtPort.Font = new Font("Segoe UI", 10.8F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            txtPort.ForeColor = Color.White;
-            txtPort.Location = new Point(85, 23);
-            txtPort.Name = "txtPort";
-            txtPort.Size = new Size(130, 31);
-            txtPort.TabIndex = 1;
-            txtPort.Text = "5000";
-            // 
-            // btnStartServer
-            // 
-            btnStartServer.BackColor = Color.FromArgb(123, 72, 246);
-            btnStartServer.Cursor = Cursors.Hand;
-            btnStartServer.FlatAppearance.BorderSize = 0;
-            btnStartServer.FlatStyle = FlatStyle.Flat;
-            btnStartServer.Location = new Point(240, 15);
-            btnStartServer.Name = "btnStartServer";
-            btnStartServer.Size = new Size(150, 42);
-            btnStartServer.TabIndex = 2;
-            btnStartServer.Text = "Start Server";
-            btnStartServer.UseVisualStyleBackColor = false;
+            lblServerStatus.AutoSize = true;
+            lblServerStatus.Font = new Font("Segoe UI", 10.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblServerStatus.ForeColor = Color.FromArgb(255, 87, 87);
+            lblServerStatus.Location = new Point(15, 73);
+            lblServerStatus.Name = "lblServerStatus";
+            lblServerStatus.Size = new Size(147, 25);
+            lblServerStatus.TabIndex = 4;
+            lblServerStatus.Text = "● Server Offline";
             // 
             // btnStopServer
             // 
@@ -150,20 +125,44 @@
             btnStopServer.Text = "Stop Server";
             btnStopServer.UseVisualStyleBackColor = false;
             // 
-            // lblServerStatus
+            // btnStartServer
             // 
-            lblServerStatus.AutoSize = true;
-            lblServerStatus.Font = new Font("Segoe UI", 10.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblServerStatus.ForeColor = Color.FromArgb(255, 87, 87);
-            lblServerStatus.Location = new Point(20, 75);
-            lblServerStatus.Name = "lblServerStatus";
-            lblServerStatus.Size = new Size(147, 25);
-            lblServerStatus.TabIndex = 4;
-            lblServerStatus.Text = "● Server Offline";
+            btnStartServer.BackColor = Color.FromArgb(123, 72, 246);
+            btnStartServer.Cursor = Cursors.Hand;
+            btnStartServer.FlatAppearance.BorderSize = 0;
+            btnStartServer.FlatStyle = FlatStyle.Flat;
+            btnStartServer.Location = new Point(240, 15);
+            btnStartServer.Name = "btnStartServer";
+            btnStartServer.Size = new Size(150, 42);
+            btnStartServer.TabIndex = 2;
+            btnStartServer.Text = "Start Server";
+            btnStartServer.UseVisualStyleBackColor = false;
+            // 
+            // txtPort
+            // 
+            txtPort.BackColor = Color.FromArgb(38, 48, 82);
+            txtPort.BorderStyle = BorderStyle.FixedSingle;
+            txtPort.Font = new Font("Segoe UI", 10.8F, FontStyle.Regular, GraphicsUnit.Point, 0);
+            txtPort.ForeColor = Color.White;
+            txtPort.Location = new Point(85, 23);
+            txtPort.Name = "txtPort";
+            txtPort.Size = new Size(130, 31);
+            txtPort.TabIndex = 1;
+            txtPort.Text = "5000";
+            // 
+            // lblPort
+            // 
+            lblPort.AutoSize = true;
+            lblPort.BackColor = Color.FromArgb(20, 27, 59);
+            lblPort.Font = new Font("Segoe UI", 10.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblPort.Location = new Point(20, 25);
+            lblPort.Name = "lblPort";
+            lblPort.Size = new Size(53, 25);
+            lblPort.TabIndex = 0;
+            lblPort.Text = "\tPort:";
             // 
             // pnlClients
             // 
-            pnlClients.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             pnlClients.BackColor = Color.FromArgb(20, 27, 59);
             pnlClients.Controls.Add(lstClients);
             pnlClients.Controls.Add(lblClientCount);
@@ -172,27 +171,6 @@
             pnlClients.Name = "pnlClients";
             pnlClients.Size = new Size(300, 300);
             pnlClients.TabIndex = 2;
-            // 
-            // lblClientsTitle
-            // 
-            lblClientsTitle.AutoSize = true;
-            lblClientsTitle.Font = new Font("Segoe UI", 13.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblClientsTitle.Location = new Point(15, 15);
-            lblClientsTitle.Name = "lblClientsTitle";
-            lblClientsTitle.Size = new Size(207, 31);
-            lblClientsTitle.TabIndex = 0;
-            lblClientsTitle.Text = "Connected Clients";
-            // 
-            // lblClientCount
-            // 
-            lblClientCount.AutoSize = true;
-            lblClientCount.Font = new Font("Segoe UI", 25.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblClientCount.ForeColor = Color.FromArgb(49, 227, 128);
-            lblClientCount.Location = new Point(15, 45);
-            lblClientCount.Name = "lblClientCount";
-            lblClientCount.Size = new Size(50, 60);
-            lblClientCount.TabIndex = 1;
-            lblClientCount.Text = "0";
             // 
             // lstClients
             // 
@@ -207,6 +185,27 @@
             lstClients.Size = new Size(270, 180);
             lstClients.TabIndex = 2;
             // 
+            // lblClientCount
+            // 
+            lblClientCount.AutoSize = true;
+            lblClientCount.Font = new Font("Segoe UI", 25.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblClientCount.ForeColor = Color.FromArgb(49, 227, 128);
+            lblClientCount.Location = new Point(15, 45);
+            lblClientCount.Name = "lblClientCount";
+            lblClientCount.Size = new Size(50, 60);
+            lblClientCount.TabIndex = 1;
+            lblClientCount.Text = "0";
+            // 
+            // lblClientsTitle
+            // 
+            lblClientsTitle.AutoSize = true;
+            lblClientsTitle.Font = new Font("Segoe UI", 13.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblClientsTitle.Location = new Point(15, 15);
+            lblClientsTitle.Name = "lblClientsTitle";
+            lblClientsTitle.Size = new Size(207, 31);
+            lblClientsTitle.TabIndex = 0;
+            lblClientsTitle.Text = "Connected Clients";
+            // 
             // pnlActivityLog
             // 
             pnlActivityLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -217,16 +216,6 @@
             pnlActivityLog.Name = "pnlActivityLog";
             pnlActivityLog.Size = new Size(620, 300);
             pnlActivityLog.TabIndex = 3;
-            // 
-            // lblActivityTitle
-            // 
-            lblActivityTitle.AutoSize = true;
-            lblActivityTitle.Font = new Font("Segoe UI", 13.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblActivityTitle.Location = new Point(15, 15);
-            lblActivityTitle.Name = "lblActivityTitle";
-            lblActivityTitle.Size = new Size(217, 31);
-            lblActivityTitle.TabIndex = 0;
-            lblActivityTitle.Text = "Server Activity Log";
             // 
             // rtbServerLog
             // 
@@ -242,6 +231,16 @@
             rtbServerLog.TabIndex = 1;
             rtbServerLog.Text = "";
             // 
+            // lblActivityTitle
+            // 
+            lblActivityTitle.AutoSize = true;
+            lblActivityTitle.Font = new Font("Segoe UI", 13.8F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblActivityTitle.Location = new Point(15, 15);
+            lblActivityTitle.Name = "lblActivityTitle";
+            lblActivityTitle.Size = new Size(217, 31);
+            lblActivityTitle.TabIndex = 0;
+            lblActivityTitle.Text = "Server Activity Log";
+            // 
             // pnlBroadcast
             // 
             pnlBroadcast.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -253,30 +252,6 @@
             pnlBroadcast.Name = "pnlBroadcast";
             pnlBroadcast.Size = new Size(940, 95);
             pnlBroadcast.TabIndex = 2;
-            // 
-            // lblBroadcastTitle
-            // 
-            lblBroadcastTitle.AutoSize = true;
-            lblBroadcastTitle.Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblBroadcastTitle.Location = new Point(15, 10);
-            lblBroadcastTitle.Name = "lblBroadcastTitle";
-            lblBroadcastTitle.Size = new Size(194, 28);
-            lblBroadcastTitle.TabIndex = 0;
-            lblBroadcastTitle.Text = "Broadcast Message";
-            // 
-            // txtBroadcastMessage
-            // 
-            txtBroadcastMessage.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            txtBroadcastMessage.BackColor = Color.FromArgb(38, 48, 82);
-            txtBroadcastMessage.BorderStyle = BorderStyle.FixedSingle;
-            txtBroadcastMessage.Enabled = false;
-            txtBroadcastMessage.Font = new Font("Segoe UI", 10.8F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            txtBroadcastMessage.ForeColor = Color.White;
-            txtBroadcastMessage.Location = new Point(15, 45);
-            txtBroadcastMessage.Name = "txtBroadcastMessage";
-            txtBroadcastMessage.PlaceholderText = "Enter your message...";
-            txtBroadcastMessage.Size = new Size(710, 31);
-            txtBroadcastMessage.TabIndex = 1;
             // 
             // btnBroadcast
             // 
@@ -293,6 +268,30 @@
             btnBroadcast.TabIndex = 2;
             btnBroadcast.Text = "Broadcast";
             btnBroadcast.UseVisualStyleBackColor = false;
+            // 
+            // txtBroadcastMessage
+            // 
+            txtBroadcastMessage.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            txtBroadcastMessage.BackColor = Color.FromArgb(38, 48, 82);
+            txtBroadcastMessage.BorderStyle = BorderStyle.FixedSingle;
+            txtBroadcastMessage.Enabled = false;
+            txtBroadcastMessage.Font = new Font("Segoe UI", 10.8F, FontStyle.Regular, GraphicsUnit.Point, 0);
+            txtBroadcastMessage.ForeColor = Color.White;
+            txtBroadcastMessage.Location = new Point(15, 45);
+            txtBroadcastMessage.Name = "txtBroadcastMessage";
+            txtBroadcastMessage.PlaceholderText = "Enter your message...";
+            txtBroadcastMessage.Size = new Size(710, 31);
+            txtBroadcastMessage.TabIndex = 1;
+            // 
+            // lblBroadcastTitle
+            // 
+            lblBroadcastTitle.AutoSize = true;
+            lblBroadcastTitle.Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point, 0);
+            lblBroadcastTitle.Location = new Point(15, 10);
+            lblBroadcastTitle.Name = "lblBroadcastTitle";
+            lblBroadcastTitle.Size = new Size(194, 28);
+            lblBroadcastTitle.TabIndex = 0;
+            lblBroadcastTitle.Text = "Broadcast Message";
             // 
             // SmartHomeServer
             // 
