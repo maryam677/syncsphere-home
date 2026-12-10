@@ -81,19 +81,19 @@ namespace WinFormsApp2.Controls
             // Dark card background (rounded rectangle)
             Rectangle bgRect = new Rectangle(0, 0, Width - 1, Height - 1);
             using (GraphicsPath bgPath = RoundedUIHelper.CreatePath(bgRect, RoundedUIHelper.ScaleRadius(this, RoundedUIHelper.CardRadius)))
-            using (SolidBrush bgBrush = new SolidBrush(AppColors.CardBackground))
+            using (SolidBrush bgBrush = new SolidBrush(ThemeManager.Surface(AppColors.CardBackground)))
             {
                 g.FillPath(bgBrush, bgPath);
             }
             using (GraphicsPath bgPath = RoundedUIHelper.CreatePath(bgRect, RoundedUIHelper.ScaleRadius(this, RoundedUIHelper.CardRadius)))
-            using (Pen borderPen = new Pen(AppColors.Border, 1f))
+            using (Pen borderPen = new Pen(ThemeManager.Line(AppColors.Border), 1f))
             {
                 g.DrawPath(borderPen, bgPath);
             }
 
             // Title
             using (Font titleFont = new Font("Segoe UI", 11f, FontStyle.Bold))
-            using (SolidBrush titleBrush = new SolidBrush(AppColors.PrimaryText))
+            using (SolidBrush titleBrush = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
             {
                 g.DrawString("Light Sources Overview", titleFont, titleBrush, 18, 12);
             }
@@ -171,7 +171,7 @@ namespace WinFormsApp2.Controls
 
                 // Room name below the circle
                 using (Font nameFont = new Font("Segoe UI", 9f))
-                using (SolidBrush nameBrush = new SolidBrush(AppColors.SecondaryText))
+                using (SolidBrush nameBrush = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
                 using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center })
                 {
                     float labelY = rect.Bottom + 8;
@@ -183,7 +183,7 @@ namespace WinFormsApp2.Controls
                 {
                     string text = room.IsOn ? room.Brightness + "%" : "OFF";
                     using (Font valFont = new Font("Segoe UI", 9f, FontStyle.Bold))
-                    using (SolidBrush valBrush = new SolidBrush(AppColors.PrimaryText))
+                    using (SolidBrush valBrush = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
                     using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     {
                         g.DrawString(text, valFont, valBrush, rect, sf);
@@ -206,13 +206,13 @@ namespace WinFormsApp2.Controls
                     if (ty < 0) ty = hRect.Bottom + 30;
 
                     RectangleF tipBg = new RectangleF(tx - 6, ty - 4, tipSize.Width + 12, tipSize.Height + 8);
-                    using (SolidBrush tipBgBr = new SolidBrush(Color.FromArgb(220, 21, 17, 46)))
-                    using (Pen tipBorder = new Pen(AppColors.Border))
+                    using (SolidBrush tipBgBr = new SolidBrush(ThemeManager.Surface(Color.FromArgb(220, 21, 17, 46))))
+                    using (Pen tipBorder = new Pen(ThemeManager.Line(AppColors.Border)))
                     {
                         g.FillRectangle(tipBgBr, tipBg);
                         g.DrawRectangle(tipBorder, tipBg.X, tipBg.Y, tipBg.Width, tipBg.Height);
                     }
-                    using (SolidBrush tipTextBr = new SolidBrush(AppColors.PrimaryText))
+                    using (SolidBrush tipTextBr = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
                     {
                         g.DrawString(tip, tipFont, tipTextBr, tx, ty);
                     }

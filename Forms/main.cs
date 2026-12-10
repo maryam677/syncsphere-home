@@ -146,6 +146,8 @@ namespace WinFormsApp2
             InitializeNotificationBadge();
             InitializeNetworkConnection();
             InitializeAutomationEngine();
+            EnergySettingsService.Changed += OnEnergySettingsChanged;
+            Disposed += (_, _) => EnergySettingsService.Changed -= OnEnergySettingsChanged;
             if (pnlMainArea.Controls.Cast<Control>().FirstOrDefault() is Smarthome_.net9.dashboard activeHome)
             {
                 activeHome.AttachDashboardAutomationObserver();
@@ -153,12 +155,22 @@ namespace WinFormsApp2
             if (UserSession.IsLoggedIn && energySimulator is null)
             {
                 energySimulator = new EnergyConsumptionSimulator(UserSession.UserID);
-                energySimulator.ReadingsRecorded += OnEnergyReadingsRecorded;
+                energySimulator.IntervalSampled += OnEnergyIntervalSampled;
                 energySimulator.Start();
             }
         }
 
-        private void OnEnergyReadingsRecorded(object? sender, EventArgs e)
+        private void OnEnergySettingsChanged(int userId)
+        {
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                if (UserSession.UserID == userId &&
+                    pnlMainArea.Controls.Cast<Control>().FirstOrDefault() is Smarthome_.net9.dashboard home)
+                    home.RefreshSimulatedEnergy();
+            });
+        }
+
+        private void OnEnergyIntervalSampled(object? sender, EventArgs e)
         {
             if (!IsHandleCreated || IsDisposed || Disposing ||
                 Interlocked.Exchange(ref pendingEnergyRefresh, 1) != 0)
@@ -242,7 +254,7 @@ namespace WinFormsApp2
                 return Task.CompletedTask;
 
             energySimulator = null;
-            simulator.ReadingsRecorded -= OnEnergyReadingsRecorded;
+            simulator.IntervalSampled -= OnEnergyIntervalSampled;
             return simulator.StopAsync();
         }
 

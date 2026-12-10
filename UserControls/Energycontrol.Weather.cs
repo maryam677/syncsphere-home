@@ -32,7 +32,7 @@ namespace SmartHome
                           ExpectedACLoadChange,
                           SolarYield,
                           RecommendedAction,
-                          IsActionActive
+                          IsActionActive, CreatedAt
 
                       FROM dbo.WeatherEnergyForecasts
 
@@ -68,8 +68,10 @@ namespace SmartHome
                 string alert =
                     row["AlertMessage"].ToString() ?? "";
 
+                lblweather.Text = $"{temperature:0.#}°C\n{weatherCondition}";
+
                 lblWeatherTemperature.Text =
-                    $"{weatherCondition} ({temperature:0.#}°C)";
+                    $"Stored: {weatherCondition} ({temperature:0.#}°C)";
 
                 if (!string.IsNullOrWhiteSpace(alert))
                 {
@@ -108,6 +110,8 @@ namespace SmartHome
                 lblWeatherForecast.Text =
                     $"AC Load {acLoad} | Solar Yield: {solarYield}";
 
+                ecoInfo.SetToolTip(lblweather, $"Stored forecast saved {row.Field<DateTime>("CreatedAt"):g}. Provider and live status are unrecorded.");
+                ecoInfo.SetToolTip(lblWeatherForecast, "Stored AC-load change and solar outlook for today.");
                 lblWeatherForecast.ForeColor =
                     Color.White;
 
@@ -138,7 +142,7 @@ namespace SmartHome
                 lblWeatherTemperature.Text =
                     "Weather data unavailable";
 
-                MessageBox.Show(
+                ReportEnergyReadError(
                     "Unable to load weather forecast: "
                     + ex.Message,
                     "Weather Forecast Error",
@@ -150,6 +154,7 @@ namespace SmartHome
 
         private void ResetWeatherForecast()
         {
+            lblweather.Text = "No forecast";
             lblWeatherTemperature.Text =
                 "No forecast for today";
 

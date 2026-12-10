@@ -366,12 +366,14 @@ namespace WinFormsApp2.classes
                     GraphicsUnit.Pixel
                 );
 
+            using SolidBrush marker =
+                new SolidBrush(ThemeManager.Accent(Color.White));
             using SolidBrush white =
                 new SolidBrush(Color.White);
 
             using SolidBrush secondaryText =
                 new SolidBrush(
-                    Color.FromArgb(220, 225, 245)
+                    ThemeManager.Text(Color.FromArgb(220, 225, 245), BackColor)
                 );
 
             using StringFormat centered =
@@ -434,7 +436,7 @@ namespace WinFormsApp2.classes
                 RoundedRect(trackBounds, 10))
             using (SolidBrush trackBrush =
                 new SolidBrush(
-                    Color.FromArgb(38, 46, 85)
+                    ThemeManager.Tinted(Color.FromArgb(38, 46, 85))
                 ))
             {
                 graphics.FillPath(
@@ -574,10 +576,11 @@ namespace WinFormsApp2.classes
                 if (bounds.Width > 60 &&
                     bounds.Height > 18)
                 {
+                    using var scheduleText = new SolidBrush(ThemeManager.Text(Color.White, ControlPaint.Light(color, .25f)));
                     graphics.DrawString(
                         item.Name,
                         labelFont,
-                        white,
+                        scheduleText,
                         bounds,
                         centered
                     );
@@ -634,7 +637,7 @@ namespace WinFormsApp2.classes
 
             using Pen tickPen =
                 new Pen(
-                    Color.FromArgb(107, 120, 164)
+                    ThemeManager.Line(Color.FromArgb(107, 120, 164))
                 );
 
             int hourStep =
@@ -700,7 +703,7 @@ namespace WinFormsApp2.classes
                 );
 
             using Pen indicator =
-                new Pen(Color.White, 2)
+                new Pen(ThemeManager.Accent(Color.White), 2)
                 {
                     DashStyle = DashStyle.Dash
                 };
@@ -714,7 +717,7 @@ namespace WinFormsApp2.classes
             );
 
             graphics.FillEllipse(
-                white,
+                marker,
                 currentX - 4,
                 barTop + barHeight,
                 8,
@@ -763,7 +766,7 @@ namespace WinFormsApp2.classes
 
             using SolidBrush purple =
                 new SolidBrush(
-                    Color.FromArgb(103, 60, 213)
+                    ThemeManager.Accent(Color.FromArgb(103, 60, 213))
                 );
 
             graphics.FillPath(

@@ -5,6 +5,7 @@ namespace WinFormsApp2.classes
     public static class DatabaseConnection
     {
         private static readonly string connectionString =
+            Environment.GetEnvironmentVariable("SYNCSPHERE_CLIENT_CONNECTION_STRING") ??
             @"Server=(localdb)\MSSQLLocalDB;
               Database=SmartHomeDB;
               Integrated Security=True;

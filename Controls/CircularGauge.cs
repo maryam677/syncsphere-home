@@ -53,7 +53,7 @@ namespace WinFormsApp2.Controls
             if (rect.Width <= 0 || rect.Height <= 0) return;
 
             // Background ring
-            using (Pen trackPen = new Pen(TrackColor, Thickness))
+            using (Pen trackPen = new Pen(ThemeManager.Line(TrackColor), Thickness))
             {
                 g.DrawEllipse(trackPen, rect);
             }
@@ -73,7 +73,7 @@ namespace WinFormsApp2.Controls
             // Light bulb icon + percentage in the middle
             using (Font iconFont = new Font("Segoe MDL2 Assets", 13f))
             using (Font textFont = new Font("Segoe UI", 13f, FontStyle.Bold))
-            using (SolidBrush iconBrush = new SolidBrush(Color.FromArgb(192, 132, 252)))
+            using (SolidBrush iconBrush = new SolidBrush(ThemeManager.Accent(Color.FromArgb(192, 132, 252))))
             using (SolidBrush textBrush = new SolidBrush(ForeColor))
             using (StringFormat center = new StringFormat())
             {

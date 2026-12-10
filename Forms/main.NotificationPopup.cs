@@ -10,6 +10,8 @@ namespace WinFormsApp2
     public partial class main
     {
         private FlowLayoutPanel? notificationPopupList;
+        private bool popupRefreshing;
+        private bool popupRefreshRequested;
 
         private void InitializeNotificationPopup()
         {
@@ -70,119 +72,89 @@ namespace WinFormsApp2
             btnViewAllNotifications.BringToFront();
         }
 
-        private void LoadNotificationPopup()
+        private async void LoadNotificationPopup()
         {
             InitializeNotificationPopup();
+            if (notificationPopupList == null || notificationBadgeLifetime is not { } lifetime)
+                return;
 
+            popupRefreshRequested = true;
+            if (popupRefreshing)
+                return;
+
+            popupRefreshing = true;
+            CancellationToken token = lifetime.Token;
+            try
+            {
+                while (popupRefreshRequested && pnlNotificationsMenu.Visible)
+                {
+                    popupRefreshRequested = false;
+                    int userId = UserSession.UserID;
+                    try
+                    {
+                        using DataTable? rows = userId > 0 ? await DatabaseHelper.ExecuteQueryAsync("""
+                            SELECT TOP 3 NotificationID, Title, Message, IsRead
+                            FROM dbo.Notifications WHERE UserID = @UserID
+                            ORDER BY CreatedAt DESC, NotificationID DESC;
+                            """, token, new SqlParameter("@UserID", userId)) : null;
+                        var live = await NotificationService.GetUnsavedAsync(userId, token);
+                        if (token.IsCancellationRequested || IsDisposed || !pnlNotificationsMenu.Visible)
+                            return;
+                        if (popupRefreshRequested || userId != UserSession.UserID)
+                            continue;
+
+                        RenderNotificationPopup(userId, rows, live);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine("Notification popup error: " + ex.Message);
+                        if (!token.IsCancellationRequested && !IsDisposed && !popupRefreshRequested &&
+                            userId == UserSession.UserID && pnlNotificationsMenu.Visible)
+                            RenderNotificationPopup(userId, null,
+                                SecurityNetworkingService.Instance.GetUnsavedNotificationsForUser(userId), loadFailed: true);
+                    }
+                }
+            }
+            finally
+            {
+                popupRefreshing = false;
+            }
+        }
+
+        private void RenderNotificationPopup(int userId, DataTable? rows,
+            IReadOnlyList<NetworkNotificationEntry> live, bool loadFailed = false)
+        {
             if (notificationPopupList == null)
                 return;
 
             notificationPopupList.SuspendLayout();
-
             try
             {
                 while (notificationPopupList.Controls.Count > 0)
+                    notificationPopupList.Controls[0].Dispose();
+
+                foreach (var item in live.Take(3))
+                    AddNotificationPopupCard(item.Title, item.Message, false, userId, null, item);
+
+                if (rows is not null)
                 {
-                    Control control =
-                        notificationPopupList.Controls[0];
-
-                    notificationPopupList.Controls.Remove(control);
-
-                    control.Dispose();
+                    foreach (DataRow row in rows.Rows.Cast<DataRow>().Take(3 - notificationPopupList.Controls.Count))
+                        AddNotificationPopupCard(row.Field<string>("Title") ?? "", row.Field<string>("Message") ?? "",
+                            row.Field<bool>("IsRead"), userId, row.Field<int>("NotificationID"));
                 }
 
-                var liveUnsaved =
-                    SecurityNetworkingService.Instance.GetRecentUnsavedNotifications(3);
-
-                int addedCards = 0;
-                foreach (NetworkNotificationEntry liveItem in liveUnsaved)
-                {
-                    AddNotificationPopupCard(liveItem.Title, liveItem.Message, isRead: false);
-                    addedCards++;
-                }
-
-                if (!UserSession.IsLoggedIn)
-                {
-                    if (addedCards == 0)
+                if (notificationPopupList.Controls.Count == 0)
+                    notificationPopupList.Controls.Add(new Label
                     {
-                        Label emptyLabel = new Label
-                        {
-                            Text = "No notifications yet.",
-                            ForeColor = Color.Silver,
-                            AutoSize = true,
-                            Margin = new Padding(8, 15, 0, 0)
-                        };
-
-                        notificationPopupList.Controls.Add(emptyLabel);
-                    }
-                    return;
-                }
-
-                int remainingSlots = Math.Max(0, 3 - addedCards);
-                if (remainingSlots == 0)
-                    return;
-
-                using DataTable notifications =
-                    DatabaseHelper.ExecuteQuery(
-
-                    @"SELECT TOP 3
-                          NotificationID,
-                          Title,
-                          Message,
-                          NotificationType,
-                          IsRead,
-                          CreatedAt
-                      FROM dbo.Notifications
-                      WHERE UserID = @UserID
-                      ORDER BY CreatedAt DESC,
-                               NotificationID DESC",
-
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID)
-                );
-
-                if (notifications.Rows.Count == 0 && addedCards == 0)
-                {
-                    Label emptyLabel = new Label
-                    {
-                        Text = "No notifications yet.",
-                        ForeColor = Color.Silver,
+                        Text = loadFailed ? "Unable to load notifications." : "No notifications yet.",
+                        ForeColor = loadFailed ? Color.OrangeRed : Color.Silver,
                         AutoSize = true,
                         Margin = new Padding(8, 15, 0, 0)
-                    };
-
-                    notificationPopupList.Controls.Add(
-                        emptyLabel);
-
-                    return;
-                }
-
-                foreach (DataRow row in notifications.Rows)
-                {
-                    if (addedCards >= 3)
-                        break;
-                    AddNotificationPopupCard(row);
-                    addedCards++;
-                }
-            }
-            catch (Exception ex)
-            {
-                if (notificationPopupList.Controls.Count == 0)
-                {
-                    Label errorLabel = new Label
-                    {
-                        Text = "Unable to load notifications.",
-                        ForeColor = Color.OrangeRed,
-                        AutoSize = true
-                    };
-
-                    notificationPopupList.Controls.Add(
-                        errorLabel);
-                }
-
-                System.Diagnostics.Debug.WriteLine(
-                    ex.Message);
+                    });
             }
             finally
             {
@@ -190,24 +162,10 @@ namespace WinFormsApp2
             }
         }
 
-        private void AddNotificationPopupCard(DataRow row)
-        {
-            bool isRead =
-                Convert.ToBoolean(row["IsRead"]);
-
-            string notificationTitle =
-                Convert.ToString(row["Title"]) ?? "";
-
-            string message =
-                Convert.ToString(row["Message"]) ?? "";
-
-            AddNotificationPopupCard(notificationTitle, message, isRead);
-        }
-
         private void AddNotificationPopupCard(
             string notificationTitle,
             string message,
-            bool isRead)
+            bool isRead, int userId, int? notificationId, NetworkNotificationEntry? live = null)
         {
             if (notificationPopupList == null)
                 return;
@@ -240,7 +198,7 @@ namespace WinFormsApp2
 
                 Location = new Point(8, 6),
 
-                Size = new Size(cardWidth - 30, 20),
+                Size = new Size(cardWidth - 80, 20),
 
                 AutoEllipsis = true
             };
@@ -274,12 +232,45 @@ namespace WinFormsApp2
                     AutoSize = true,
 
                     Location = new Point(
-                        cardWidth - 20, 6)
+                        cardWidth - 72, 6)
                 };
 
                 card.Controls.Add(unreadDot);
             }
 
+            var deleteButton = new Button
+            {
+                Text = "Delete",
+                AccessibleName = "Delete notification",
+                Font = new Font("Segoe UI", 8),
+                BackColor = Color.FromArgb(65, 45, 105),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(cardWidth - 60, 3),
+                Size = new Size(54, 24)
+            };
+            deleteButton.FlatAppearance.BorderSize = 0;
+            deleteButton.Click += async (_, _) =>
+            {
+                deleteButton.Enabled = false;
+                try
+                {
+                    await NotificationService.DeleteAsync(userId, notificationId, clearAll: false, live);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex);
+                    if (!IsDisposed && userId == UserSession.UserID)
+                        MessageBox.Show(this, "Unable to delete the notification. Please try again.",
+                            "Notifications", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    if (!deleteButton.IsDisposed)
+                        deleteButton.Enabled = true;
+                }
+            };
+            card.Controls.Add(deleteButton);
             notificationPopupList.Controls.Add(card);
         }
     }

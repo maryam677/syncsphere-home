@@ -46,7 +46,7 @@ namespace WinFormsApp2.Controls
             using (GraphicsPath path = RoundedUIHelper.CreatePath(rect, RoundedUIHelper.ScaleRadius(this, BorderRadius)))
             {
                 // Background fill
-                using (SolidBrush brush = new SolidBrush(FillColor))
+                using (SolidBrush brush = new SolidBrush(ThemeManager.Surface(FillColor)))
                 {
                     g.FillPath(brush, path);
                 }
@@ -54,7 +54,7 @@ namespace WinFormsApp2.Controls
                 // Border outline
                 if (BorderThickness > 0)
                 {
-                    using (Pen pen = new Pen(BorderColor, BorderThickness))
+                    using (Pen pen = new Pen(ThemeManager.Line(BorderColor), BorderThickness))
                     {
                         g.DrawPath(pen, path);
                     }

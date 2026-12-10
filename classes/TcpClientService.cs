@@ -324,7 +324,7 @@ namespace WinFormsApp2.classes
 
         private static bool IsDomainMessage(string? type) =>
             type is "DEVICE_CONTROL" or "DEVICE_UPDATE" or "DEVICE_STATUS" or
-                "SECURITY_ALERT" or "SECURITY_EVENT" or "ALERT" or "LIGHTING_CONTROL" or "LIGHTING_UPDATE";
+                "SECURITY_ALERT" or "SECURITY_EVENT" or "ALERT" or "LIGHTING_CONTROL" or "LIGHTING_UPDATE" or "NOTIFICATIONS_CHANGED" or "ENERGY_SETTINGS_CHANGED";
 
         private async Task WriteAsync(NetworkStream stream, string frame, bool requiresAuthentication,
             bool sensitive, CancellationToken cancellationToken)

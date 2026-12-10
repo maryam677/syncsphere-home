@@ -226,7 +226,7 @@
             lblTodayChange.Name = "lblTodayChange";
             lblTodayChange.Size = new Size(119, 20);
             lblTodayChange.TabIndex = 6;
-            lblTodayChange.Text = "-8% vs yesterday";
+            lblTodayChange.Text = "—";
             lblTodayChange.Click += label6_Click;
             // 
             // label7
@@ -238,7 +238,7 @@
             label7.Name = "label7";
             label7.Size = new Size(125, 25);
             label7.TabIndex = 1;
-            label7.Text = "12.4 kWh";
+            label7.Text = "—";
             // 
             // label8
             // 
@@ -270,7 +270,7 @@
             lblTotalEnergyChange.Name = "lblTotalEnergyChange";
             lblTotalEnergyChange.Size = new Size(159, 25);
             lblTotalEnergyChange.TabIndex = 6;
-            lblTotalEnergyChange.Text = "-12% vs last month";
+            lblTotalEnergyChange.Text = "—";
             lblTotalEnergyChange.Click += lblast_Click;
             // 
             // lblnum
@@ -282,7 +282,7 @@
             lblnum.Name = "lblnum";
             lblnum.Size = new Size(172, 34);
             lblnum.TabIndex = 1;
-            lblnum.Text = "356.8 kWh";
+            lblnum.Text = "—";
             lblnum.Click += lblnum_Click;
             // 
             // lbltotal
@@ -316,7 +316,7 @@
             lblCostChange.Name = "lblCostChange";
             lblCostChange.Size = new Size(81, 25);
             lblCostChange.TabIndex = 6;
-            lblCostChange.Text = "-12% ";
+            lblCostChange.Text = "—";
             lblCostChange.Click += label1_Click;
             // 
             // label2
@@ -328,7 +328,7 @@
             label2.Name = "label2";
             label2.Size = new Size(165, 34);
             label2.TabIndex = 1;
-            label2.Text = "$48.67";
+            label2.Text = "—";
             label2.Click += label2_Click;
             // 
             // lblcost
@@ -363,7 +363,7 @@
             lblCO2Change.Name = "lblCO2Change";
             lblCO2Change.Size = new Size(74, 25);
             lblCO2Change.TabIndex = 6;
-            lblCO2Change.Text = "-13% ";
+            lblCO2Change.Text = "—";
             lblCO2Change.Click += label3_Click;
             // 
             // label4
@@ -375,7 +375,7 @@
             label4.Name = "label4";
             label4.Size = new Size(125, 34);
             label4.TabIndex = 1;
-            label4.Text = "142.7 kg";
+            label4.Text = "—";
             label4.Click += label4_Click;
             // 
             // label5
@@ -397,7 +397,7 @@
             lbldate.Name = "lbldate";
             lbldate.Size = new Size(150, 25);
             lbldate.TabIndex = 13;
-            lbldate.Text = "Mon, Nov 2 , 2026";
+            lbldate.Text = "—";
             lbldate.Click += lbldate_Click;
             // 
             // lbltime
@@ -408,7 +408,7 @@
             lbltime.Name = "lbltime";
             lbltime.Size = new Size(114, 32);
             lbltime.TabIndex = 14;
-            lbltime.Text = "09:42 PM";
+            lbltime.Text = "—";
             lbltime.Click += lbltime_Click;
             // 
             // lblweather
@@ -418,7 +418,7 @@
             lblweather.Name = "lblweather";
             lblweather.Size = new Size(113, 57);
             lblweather.TabIndex = 15;
-            lblweather.Text = "21°C\r\n Partly Cloudy";
+            lblweather.Text = "—";
             // 
             // label10
             // 
@@ -450,7 +450,7 @@
             lblPeakEnergy.Name = "lblPeakEnergy";
             lblPeakEnergy.Size = new Size(131, 44);
             lblPeakEnergy.TabIndex = 6;
-            lblPeakEnergy.Text = "1.71 KWh";
+            lblPeakEnergy.Text = "—";
             // 
             // lblPeakTime
             // 
@@ -461,7 +461,7 @@
             lblPeakTime.Name = "lblPeakTime";
             lblPeakTime.Size = new Size(125, 34);
             lblPeakTime.TabIndex = 1;
-            lblPeakTime.Text = "7:00 PM ";
+            lblPeakTime.Text = "—";
             lblPeakTime.Click += label12_Click;
             // 
             // lblpeak
@@ -507,7 +507,7 @@
             lbl24.Name = "lbl24";
             lbl24.Size = new Size(69, 20);
             lbl24.TabIndex = 20;
-            lbl24.Text = "24.8 kWh";
+            lbl24.Text = "—";
             // 
             // lbl2
             // 
@@ -517,7 +517,7 @@
             lbl2.Name = "lbl2";
             lbl2.Size = new Size(69, 20);
             lbl2.TabIndex = 19;
-            lbl2.Text = "27.6 kWh";
+            lbl2.Text = "—";
             // 
             // lbl27
             // 
@@ -527,7 +527,7 @@
             lbl27.Name = "lbl27";
             lbl27.Size = new Size(69, 20);
             lbl27.TabIndex = 18;
-            lbl27.Text = "41.9 kWh";
+            lbl27.Text = "—";
             // 
             // lbl56
             // 
@@ -537,7 +537,7 @@
             lbl56.Name = "lbl56";
             lbl56.Size = new Size(69, 20);
             lbl56.TabIndex = 17;
-            lbl56.Text = "56.3 kWh";
+            lbl56.Text = "—";
             // 
             // lbl118
             // 
@@ -547,7 +547,7 @@
             lbl118.Name = "lbl118";
             lbl118.Size = new Size(77, 20);
             lbl118.TabIndex = 16;
-            lbl118.Text = "118.6 kWh";
+            lbl118.Text = "—";
             // 
             // progressBar4
             // 
@@ -565,7 +565,7 @@
             lblwash.Name = "lblwash";
             lblwash.Size = new Size(167, 25);
             lblwash.TabIndex = 13;
-            lblwash.Text = "Washing Machine";
+            lblwash.Text = "—";
             // 
             // progressBar3
             // 
@@ -583,7 +583,7 @@
             lblsmart.Name = "lblsmart";
             lblsmart.Size = new Size(96, 25);
             lblsmart.TabIndex = 10;
-            lblsmart.Text = "Smart TV";
+            lblsmart.Text = "—";
             // 
             // progressBar2
             // 
@@ -601,7 +601,7 @@
             lblheater.Name = "lblheater";
             lblheater.Size = new Size(96, 25);
             lblheater.TabIndex = 7;
-            lblheater.Text = "Heater";
+            lblheater.Text = "—";
             // 
             // progressBar1
             // 
@@ -619,7 +619,7 @@
             lblref.Name = "lblref";
             lblref.Size = new Size(138, 25);
             lblref.TabIndex = 4;
-            lblref.Text = "Refrigerator";
+            lblref.Text = "—";
             // 
             // pbair
             // 
@@ -637,7 +637,7 @@
             lblair.Name = "lblair";
             lblair.Size = new Size(138, 25);
             lblair.TabIndex = 1;
-            lblair.Text = "Air conditioner";
+            lblair.Text = "—";
             lblair.Click += label13_Click;
             // 
             // lbltop
@@ -670,20 +670,18 @@
             lblsaving.Name = "lblsaving";
             lblsaving.Size = new Size(159, 25);
             lblsaving.TabIndex = 4;
-            lblsaving.Text = "Saving energy";
+            lblsaving.Text = "—";
             // 
             // chkeco
             // 
             chkeco.Appearance = Appearance.Button;
-            chkeco.Checked = true;
-            chkeco.CheckState = CheckState.Checked;
             chkeco.FlatStyle = FlatStyle.Flat;
             chkeco.ForeColor = Color.White;
             chkeco.Location = new Point(162, 190);
             chkeco.Name = "chkeco";
             chkeco.Size = new Size(72, 37);
             chkeco.TabIndex = 3;
-            chkeco.Text = "ON";
+            chkeco.Text = "OFF";
             chkeco.TextAlign = ContentAlignment.MiddleCenter;
             chkeco.UseVisualStyleBackColor = false;
             chkeco.CheckedChanged += checkBox1_CheckedChanged;
@@ -697,7 +695,7 @@
             lblactive.Name = "lblactive";
             lblactive.Size = new Size(176, 56);
             lblactive.TabIndex = 2;
-            lblactive.Text = "Active";
+            lblactive.Text = "Loading…";
             lblactive.TextAlign = ContentAlignment.MiddleCenter;
             lblactive.Click += lblactive_Click;
             // 
@@ -748,7 +746,7 @@
             lblBatteryPercentage.Name = "lblBatteryPercentage";
             lblBatteryPercentage.Size = new Size(37, 20);
             lblBatteryPercentage.TabIndex = 14;
-            lblBatteryPercentage.Text = "82%";
+            lblBatteryPercentage.Text = "—";
             // 
             // lblSolarGeneration
             // 
@@ -757,7 +755,7 @@
             lblSolarGeneration.Name = "lblSolarGeneration";
             lblSolarGeneration.Size = new Size(72, 25);
             lblSolarGeneration.TabIndex = 13;
-            lblSolarGeneration.Text = "15.4 kWh";
+            lblSolarGeneration.Text = "—";
             // 
             // lblBatteryRuntime
             // 
@@ -767,7 +765,7 @@
             lblBatteryRuntime.Name = "lblBatteryRuntime";
             lblBatteryRuntime.Size = new Size(257, 25);
             lblBatteryRuntime.TabIndex = 12;
-            lblBatteryRuntime.Text = "can last about 16 h 15min";
+            lblBatteryRuntime.Text = "—";
             // 
             // lblemoj
             // 
@@ -841,7 +839,7 @@
             lblEnergyChange.Name = "lblEnergyChange";
             lblEnergyChange.Size = new Size(88, 25);
             lblEnergyChange.TabIndex = 6;
-            lblEnergyChange.Text = "-3.1%";
+            lblEnergyChange.Text = "—";
             lblEnergyChange.Click += label15_Click;
             // 
             // lblLastMonthEnergy
@@ -852,7 +850,7 @@
             lblLastMonthEnergy.Name = "lblLastMonthEnergy";
             lblLastMonthEnergy.Size = new Size(139, 25);
             lblLastMonthEnergy.TabIndex = 5;
-            lblLastMonthEnergy.Text = "368.2 kWh";
+            lblLastMonthEnergy.Text = "—";
             // 
             // lblchange
             // 
@@ -882,7 +880,7 @@
             lblThisMonthEnergy.Name = "lblThisMonthEnergy";
             lblThisMonthEnergy.Size = new Size(139, 25);
             lblThisMonthEnergy.TabIndex = 2;
-            lblThisMonthEnergy.Text = "356.8 kWh";
+            lblThisMonthEnergy.Text = "—";
             // 
             // lblmonth
             // 
@@ -931,7 +929,7 @@
             lblWeatherAction.Name = "lblWeatherAction";
             lblWeatherAction.Size = new Size(253, 52);
             lblWeatherAction.TabIndex = 12;
-            lblWeatherAction.Text = "Pre-cooling / Battery prep Active\r\n\r\n\r\n";
+            lblWeatherAction.Text = "—";
             // 
             // lblWeatherForecast
             // 
@@ -941,7 +939,7 @@
             lblWeatherForecast.Name = "lblWeatherForecast";
             lblWeatherForecast.Size = new Size(253, 60);
             lblWeatherForecast.TabIndex = 11;
-            lblWeatherForecast.Text = "AC Load + 30% l solar yield: low\r\n\r\n\r\n\r\n";
+            lblWeatherForecast.Text = "—";
             // 
             // lbllogo
             // 
@@ -993,7 +991,7 @@
             lblWeatherTemperature.Name = "lblWeatherTemperature";
             lblWeatherTemperature.Size = new Size(253, 60);
             lblWeatherTemperature.TabIndex = 6;
-            lblWeatherTemperature.Text = "Heatware Expected (39°C) -\r\nHigh Temp Warming\r\n\r\n\r\n";
+            lblWeatherTemperature.Text = "—";
             // 
             // lblst
             // 
@@ -1108,7 +1106,7 @@
             lbloof.Name = "lbloof";
             lbloof.Size = new Size(75, 25);
             lbloof.TabIndex = 42;
-            lbloof.Text = "OFF";
+            lbloof.Text = "—";
             lbloof.Click += lbloof_Click;
             // 
             // lblof
@@ -1120,7 +1118,7 @@
             lblof.Name = "lblof";
             lblof.Size = new Size(75, 25);
             lblof.TabIndex = 41;
-            lblof.Text = "OFF";
+            lblof.Text = "—";
             lblof.Click += lblof_Click;
             // 
             // lblnooo
@@ -1132,7 +1130,7 @@
             lblnooo.Name = "lblnooo";
             lblnooo.Size = new Size(75, 25);
             lblnooo.TabIndex = 40;
-            lblnooo.Text = "ON";
+            lblnooo.Text = "—";
             lblnooo.Click += lblnooo_Click;
             // 
             // lblnoo
@@ -1144,7 +1142,7 @@
             lblnoo.Name = "lblnoo";
             lblnoo.Size = new Size(75, 22);
             lblnoo.TabIndex = 39;
-            lblnoo.Text = "ON";
+            lblnoo.Text = "—";
             lblnoo.Click += lblnoo_Click;
             // 
             // lbl98
@@ -1156,7 +1154,7 @@
             lbl98.Name = "lbl98";
             lbl98.Size = new Size(80, 23);
             lbl98.TabIndex = 38;
-            lbl98.Text = "24.8 kWh";
+            lbl98.Text = "—";
             // 
             // lbl89
             // 
@@ -1167,7 +1165,7 @@
             lbl89.Name = "lbl89";
             lbl89.Size = new Size(80, 23);
             lbl89.TabIndex = 37;
-            lbl89.Text = "27.6 kWh";
+            lbl89.Text = "—";
             // 
             // lbl57
             // 
@@ -1178,7 +1176,7 @@
             lbl57.Name = "lbl57";
             lbl57.Size = new Size(80, 23);
             lbl57.TabIndex = 36;
-            lbl57.Text = "41.9 kWh";
+            lbl57.Text = "—";
             // 
             // lbl65
             // 
@@ -1189,7 +1187,7 @@
             lbl65.Name = "lbl65";
             lbl65.Size = new Size(77, 23);
             lbl65.TabIndex = 35;
-            lbl65.Text = "53.7KWh";
+            lbl65.Text = "—";
             // 
             // lbloo
             // 
@@ -1199,7 +1197,7 @@
             lbloo.Name = "lbloo";
             lbloo.Size = new Size(105, 25);
             lbloo.TabIndex = 34;
-            lbloo.Text = "Bathroom";
+            lbloo.Text = "—";
             // 
             // lbling
             // 
@@ -1209,7 +1207,7 @@
             lbling.Name = "lbling";
             lbling.Size = new Size(133, 25);
             lbling.TabIndex = 33;
-            lbling.Text = "Living room";
+            lbling.Text = "—";
             // 
             // lblbd
             // 
@@ -1219,7 +1217,7 @@
             lblbd.Name = "lblbd";
             lblbd.Size = new Size(105, 25);
             lblbd.TabIndex = 32;
-            lblbd.Text = "Bedroom";
+            lblbd.Text = "—";
             // 
             // pnlst
             // 
@@ -1261,7 +1259,7 @@
             lblmach.Name = "lblmach";
             lblmach.Size = new Size(167, 25);
             lblmach.TabIndex = 27;
-            lblmach.Text = "Washing Machine";
+            lblmach.Text = "—";
             // 
             // lblTV
             // 
@@ -1271,7 +1269,7 @@
             lblTV.Name = "lblTV";
             lblTV.Size = new Size(96, 25);
             lblTV.TabIndex = 26;
-            lblTV.Text = "Smart TV";
+            lblTV.Text = "—";
             // 
             // lblHea
             // 
@@ -1281,7 +1279,7 @@
             lblHea.Name = "lblHea";
             lblHea.Size = new Size(96, 25);
             lblHea.TabIndex = 25;
-            lblHea.Text = "Heater";
+            lblHea.Text = "—";
             // 
             // lblch
             // 
@@ -1291,7 +1289,7 @@
             lblch.Name = "lblch";
             lblch.Size = new Size(83, 25);
             lblch.TabIndex = 24;
-            lblch.Text = "Kitchen";
+            lblch.Text = "—";
             // 
             // lbltor
             // 
@@ -1301,7 +1299,7 @@
             lbltor.Name = "lbltor";
             lbltor.Size = new Size(138, 25);
             lbltor.TabIndex = 23;
-            lbltor.Text = "Refrigerator";
+            lbltor.Text = "—";
             // 
             // lbl11
             // 
@@ -1312,7 +1310,7 @@
             lbl11.Name = "lbl11";
             lbl11.Size = new Size(75, 25);
             lbl11.TabIndex = 22;
-            lbl11.Text = "ON";
+            lbl11.Text = "—";
             lbl11.Click += lbl11_Click;
             // 
             // lbl78
@@ -1323,7 +1321,7 @@
             lbl78.Name = "lbl78";
             lbl78.Size = new Size(117, 25);
             lbl78.TabIndex = 21;
-            lbl78.Text = "118.6 kWh";
+            lbl78.Text = "—";
             // 
             // lblliv
             // 
@@ -1333,7 +1331,7 @@
             lblliv.Name = "lblliv";
             lblliv.Size = new Size(133, 25);
             lblliv.TabIndex = 20;
-            lblliv.Text = "Living room";
+            lblliv.Text = "—";
             // 
             // lblner
             // 
@@ -1343,7 +1341,7 @@
             lblner.Name = "lblner";
             lblner.Size = new Size(133, 25);
             lblner.TabIndex = 19;
-            lblner.Text = "Air conditioner";
+            lblner.Text = "—";
             // 
             // pnlsa
             // 
@@ -1402,7 +1400,7 @@
             lbldevices.Name = "lbldevices";
             lbldevices.Size = new Size(158, 25);
             lbldevices.TabIndex = 13;
-            lbldevices.Text = "10 devices connected";
+            lbldevices.Text = "—";
             // 
             // lbladd
             // 

@@ -53,7 +53,7 @@ namespace WinFormsApp2.Controls
             if (track.Width <= 0 || track.Height <= 0) return;
 
             using (GraphicsPath path = RoundedPanel.GetRoundedRectPath(track, Height / 2))
-            using (SolidBrush brush = new SolidBrush(TrackColor))
+            using (SolidBrush brush = new SolidBrush(ThemeManager.Line(TrackColor)))
             {
                 g.FillPath(brush, path);
             }

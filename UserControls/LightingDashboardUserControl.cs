@@ -210,8 +210,11 @@ public partial class LightingDashboardUserControl : UserControl
                 int owner = userId;
                 string title = change.Action is LightingAction.Night or LightingAction.Relax
                     ? $"{change.Action} lighting preset" : change.On == true ? "Lights turned on" : "Lights turned off";
-                _ = Task.Run(() => NotificationService.CreateNotification(owner, title,
-                    $"Updated {result.Changed} of your lights.", "Lighting"));
+                string? name = snapshot.Devices.Find(item => item.Id == change.DeviceId)?.Name;
+                string body = string.IsNullOrWhiteSpace(name)
+                    ? $"Updated {result.Changed} of your lights."
+                    : $"{name} was updated.";
+                _ = Task.Run(() => NotificationService.CreateNotification(owner, title, body, "Lighting"));
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -293,8 +296,8 @@ public partial class LightingDashboardUserControl : UserControl
                 StartPosition = FormStartPosition.CenterParent,
                 ClientSize = new Size(820, 390),
                 MinimumSize = new Size(500, 250),
-                BackColor = BackColor,
-                ForeColor = ForeColor,
+                BackColor = ThemeManager.OriginalBackground(this),
+                ForeColor = ThemeManager.OriginalForeground(this),
                 Font = Font,
                 ShowInTaskbar = false
             };
@@ -305,13 +308,13 @@ public partial class LightingDashboardUserControl : UserControl
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 RowHeadersVisible = false,
-                BackgroundColor = BackColor,
+                BackgroundColor = dialog.BackColor,
                 EnableHeadersVisualStyles = false,
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 DataSource = rows
             };
-            grid.DefaultCellStyle.BackColor = BackColor;
-            grid.DefaultCellStyle.ForeColor = ForeColor;
+            grid.DefaultCellStyle.BackColor = dialog.BackColor;
+            grid.DefaultCellStyle.ForeColor = dialog.ForeColor;
             grid.ColumnHeadersDefaultCellStyle.BackColor = AppColors.PrimaryPurple;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
             dialog.Controls.Add(grid);
@@ -322,6 +325,7 @@ public partial class LightingDashboardUserControl : UserControl
                 Height = 32,
                 Text = rows.Rows.Count == 0 ? "No lighting activity for this selection." : "Latest saved activity · up to 100 entries"
             });
+            RoundedUIHelper.ApplyToForm(dialog, popup: true);
             dialog.ShowDialog(FindForm());
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

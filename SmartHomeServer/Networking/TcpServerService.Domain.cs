@@ -73,6 +73,8 @@ public partial class TcpServerService
                     return;
 
                 case "AUTH":
+                case "ENERGY_SETTINGS_CHANGED":
+                case "NOTIFICATIONS_CHANGED":
                 case "LIGHTING_CONTROL":
                 case "DEVICE_CONTROL":
                 case "DEVICE_UPDATE":

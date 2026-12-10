@@ -12,6 +12,14 @@ namespace WinFormsApp2.UserControls
 {
     public partial class NotificationsControl : UserControl
     {
+        private readonly Button btnClearAll = new();
+        private readonly System.Windows.Forms.Timer pollTimer = new() { Interval = 5000 };
+        private bool clearing;
+        private bool hasNotifications;
+        private (int Id, bool IsRead)[] renderedRows = [];
+        private NetworkNotificationEntry[] renderedLive = [];
+        private int renderedUserId = -1;
+        private bool renderedUnreadOnly;
         private bool showUnreadOnly = false;
         private CancellationTokenSource? refreshLifetime;
         private bool refreshRunning;
@@ -45,26 +53,34 @@ namespace WinFormsApp2.UserControls
 
             UpdateNetworkStatusSubtitle();
 
-            Load += (_, _) => RefreshNotifications();
+            pollTimer.Tick += (_, _) =>
+            {
+                if (!refreshRunning)
+                    RefreshNotifications(silentOnError: true);
+            };
+            Load += (_, _) =>
+            {
+                RefreshNotifications();
+                pollTimer.Start();
+            };
         }
 
         private void SubscribeToLiveNotifications()
         {
             SecurityNetworkingService.Instance.Initialize();
-            SecurityNetworkingService.Instance.NetworkNotificationReceived += OnNetworkNotificationReceived;
             SecurityNetworkingService.Instance.ConnectionStatusChanged += OnNetworkConnectionStatusChanged;
             SecurityNetworkingService.Instance.ConnectionErrorOccurred += OnNetworkConnectionErrorOccurred;
-            NotificationService.NotificationCreated += OnLocalNotificationCreated;
+            NotificationService.NotificationsChanged += OnNotificationsChanged;
             Disposed += OnNotificationsControlDisposed;
         }
 
         private void OnNotificationsControlDisposed(object? sender, EventArgs e)
         {
             Disposed -= OnNotificationsControlDisposed;
-            SecurityNetworkingService.Instance.NetworkNotificationReceived -= OnNetworkNotificationReceived;
             SecurityNetworkingService.Instance.ConnectionStatusChanged -= OnNetworkConnectionStatusChanged;
             SecurityNetworkingService.Instance.ConnectionErrorOccurred -= OnNetworkConnectionErrorOccurred;
-            NotificationService.NotificationCreated -= OnLocalNotificationCreated;
+            NotificationService.NotificationsChanged -= OnNotificationsChanged;
+            pollTimer.Dispose();
             networkToolTip.Dispose();
             var lifetime = refreshLifetime;
             refreshLifetime = null;
@@ -72,16 +88,7 @@ namespace WinFormsApp2.UserControls
             lifetime?.Dispose();
         }
 
-        private void OnNetworkNotificationReceived(NetworkNotificationEntry entry)
-        {
-            UiThreadHelper.RunSafe(this, () =>
-            {
-                UpdateNetworkStatusSubtitle();
-                RefreshNotifications(silentOnError: true);
-            });
-        }
-
-        private void OnLocalNotificationCreated(int userId, string title, string message, string type)
+        private void OnNotificationsChanged(int userId)
         {
             if (userId > 0 && userId == UserSession.UserID)
             {
@@ -126,6 +133,18 @@ namespace WinFormsApp2.UserControls
 
         private void InitializeNotificationsUI()
         {
+            btnClearAll.Text = "Clear All";
+            btnClearAll.Size = new Size(120, 35);
+            btnClearAll.Location = new Point(255, 110);
+            btnClearAll.FlatStyle = FlatStyle.Flat;
+            btnClearAll.FlatAppearance.BorderSize = 0;
+            btnClearAll.BackColor = Color.FromArgb(65, 45, 105);
+            btnClearAll.ForeColor = Color.White;
+            btnClearAll.Enabled = false;
+            btnClearAll.TabIndex = 5;
+            btnClearAll.Click += ClearAll_Click;
+            Controls.Add(btnClearAll);
+
             pnlNotification1.Visible = false;
             pnlNotification2.Visible = false;
             pnlNotification3.Visible = false;
@@ -179,15 +198,16 @@ namespace WinFormsApp2.UserControls
                             ORDER BY CreatedAt DESC, NotificationID DESC
                             """, token, new SqlParameter("@UserID", userId)) : null;
 
+                        var live = await NotificationService.GetUnsavedAsync(userId, token);
                         if (token.IsCancellationRequested || IsDisposed || Disposing)
                             return;
-                        if (userId != UserSession.UserID)
+                        if (refreshRequested || userId != UserSession.UserID)
                         {
                             refreshRequested = true;
                             continue;
                         }
 
-                        RenderNotifications(rows);
+                        RenderNotifications(rows, live, userId);
                         showRefreshErrors = false;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -200,7 +220,10 @@ namespace WinFormsApp2.UserControls
                             return;
 
                         System.Diagnostics.Debug.WriteLine("Notifications load error: " + ex.Message);
-                        RenderNotifications(null);
+                        if (refreshRequested || userId != UserSession.UserID)
+                            continue;
+                        RenderNotifications(null,
+                            SecurityNetworkingService.Instance.GetUnsavedNotificationsForUser(userId), userId);
                         if (showRefreshErrors)
                         {
                             showRefreshErrors = false;
@@ -216,16 +239,26 @@ namespace WinFormsApp2.UserControls
             }
         }
 
-        private void RenderNotifications(DataTable? rows)
+        private void RenderNotifications(DataTable? rows, IReadOnlyList<NetworkNotificationEntry> live, int userId)
         {
+            var rowStates = rows?.Rows.Cast<DataRow>()
+                .Select(row => (row.Field<int>("NotificationID"), row.Field<bool>("IsRead"))).ToArray() ?? [];
+            if (renderedUserId == userId && renderedUnreadOnly == showUnreadOnly &&
+                renderedRows.SequenceEqual(rowStates) && renderedLive.SequenceEqual(live))
+                return;
+
+            renderedUserId = userId;
+            renderedUnreadOnly = showUnreadOnly;
+            renderedRows = rowStates;
+            renderedLive = live.ToArray();
+            int scrollOffset = -flpNotifications.AutoScrollPosition.Y;
             flpNotifications.SuspendLayout();
             try
             {
                 ClearNotificationCards();
-                var live = SecurityNetworkingService.Instance.GetRecentUnsavedNotifications();
                 int unreadCount = live.Count;
                 foreach (NetworkNotificationEntry item in live)
-                    flpNotifications.Controls.Add(CreateLiveNotificationCard(item));
+                    flpNotifications.Controls.Add(CreateLiveNotificationCard(item, userId));
 
                 if (rows is not null)
                 {
@@ -235,10 +268,12 @@ namespace WinFormsApp2.UserControls
                         if (!isRead)
                             unreadCount++;
                         if (!showUnreadOnly || !isRead)
-                            flpNotifications.Controls.Add(CreateNotificationCard(row));
+                            flpNotifications.Controls.Add(CreateNotificationCard(row, userId));
                     }
                 }
 
+                hasNotifications = live.Count > 0 || rows?.Rows.Count > 0;
+                btnClearAll.Enabled = hasNotifications && !clearing && userId > 0;
                 btnUnread.Text = $"Unread ({unreadCount})";
                 btnMarkAllRead.Enabled = unreadCount > 0;
                 if (flpNotifications.Controls.Count == 0)
@@ -248,6 +283,7 @@ namespace WinFormsApp2.UserControls
             finally
             {
                 flpNotifications.ResumeLayout();
+                flpNotifications.AutoScrollPosition = new Point(0, scrollOffset);
             }
         }
 
@@ -258,7 +294,7 @@ namespace WinFormsApp2.UserControls
             btnUnread.BackColor = showUnreadOnly ? purpleColor : inactive;
         }
 
-        private Panel CreateLiveNotificationCard(NetworkNotificationEntry entry)
+        private Panel CreateLiveNotificationCard(NetworkNotificationEntry entry, int userId)
         {
             Panel card = new Panel
             {
@@ -283,7 +319,7 @@ namespace WinFormsApp2.UserControls
                 Font = new Font("Segoe UI", 12, FontStyle.Bold),
                 ForeColor = Color.White,
                 Location = new Point(28, 12),
-                Size = new Size(Math.Max(1, card.Width - 55), 26),
+                Size = new Size(Math.Max(1, card.Width - 118), 26),
                 AutoEllipsis = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Cursor = Cursors.Hand
@@ -295,7 +331,7 @@ namespace WinFormsApp2.UserControls
                 Font = new Font("Segoe UI", 10),
                 ForeColor = Color.Gainsboro,
                 Location = new Point(28, 40),
-                Size = new Size(Math.Max(1, card.Width - 55), 38),
+                Size = new Size(Math.Max(1, card.Width - 118), 38),
                 AutoEllipsis = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Cursor = Cursors.Hand
@@ -308,7 +344,7 @@ namespace WinFormsApp2.UserControls
                 Font = new Font("Segoe UI", 9),
                 ForeColor = Color.Silver,
                 Location = new Point(28, 82),
-                Size = new Size(Math.Max(1, card.Width - 55), 22),
+                Size = new Size(Math.Max(1, card.Width - 118), 22),
                 AutoEllipsis = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Cursor = Cursors.Hand
@@ -320,7 +356,7 @@ namespace WinFormsApp2.UserControls
                 Font = new Font("Segoe UI", 12),
                 ForeColor = Color.MediumPurple,
                 Size = new Size(22, 25),
-                Location = new Point(card.Width - 28, 10),
+                Location = new Point(card.Width - 95, 10),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
@@ -333,6 +369,7 @@ namespace WinFormsApp2.UserControls
             ApplyRoundedNotificationCard(card);
             card.Resize += (_, _) => ApplyRoundedNotificationCard(card);
 
+            AddDeleteButton(card, userId, null, entry);
             return card;
         }
 
@@ -341,7 +378,7 @@ namespace WinFormsApp2.UserControls
         // ==============================
 
         private Panel CreateNotificationCard(
-            DataRow row)
+            DataRow row, int userId)
         {
             int notificationID =
                 Convert.ToInt32(
@@ -410,7 +447,7 @@ namespace WinFormsApp2.UserControls
                 Location = new Point(28, 12),
 
                 Size = new Size(
-                    Math.Max(1, card.Width - 55),
+                    Math.Max(1, card.Width - 118),
                     26
                 ),
 
@@ -439,7 +476,7 @@ namespace WinFormsApp2.UserControls
                 Location = new Point(28, 40),
 
                 Size = new Size(
-                    Math.Max(1, card.Width - 55),
+                    Math.Max(1, card.Width - 118),
                     38
                 ),
 
@@ -472,7 +509,7 @@ namespace WinFormsApp2.UserControls
                 Location = new Point(28, 82),
 
                 Size = new Size(
-                    Math.Max(1, card.Width - 55),
+                    Math.Max(1, card.Width - 118),
                     22
                 ),
 
@@ -507,7 +544,7 @@ namespace WinFormsApp2.UserControls
                     Size = new Size(22, 25),
 
                     Location = new Point(
-                        card.Width - 28,
+                        card.Width - 95,
                         10
                     ),
 
@@ -535,9 +572,7 @@ namespace WinFormsApp2.UserControls
             {
                 if (!isRead)
                 {
-                    MarkNotificationAsRead(
-                        notificationID
-                    );
+                    MarkNotificationAsRead(notificationID, userId);
                 }
             };
 
@@ -548,6 +583,7 @@ namespace WinFormsApp2.UserControls
                 control.Click += markRead;
             }
 
+            AddDeleteButton(card, userId, notificationID, null);
             return card;
         }
 
@@ -639,96 +675,116 @@ namespace WinFormsApp2.UserControls
             }
         }
 
-        // ==============================
-        // Mark One Notification as Read
-        // ==============================
-
-        private void MarkNotificationAsRead(
-            int notificationID)
+        private void AddDeleteButton(Panel card, int userId, int? notificationId, NetworkNotificationEntry? live)
         {
-            if (!UserSession.IsLoggedIn)
+            var button = new Button
+            {
+                Text = "Delete",
+                AccessibleName = "Delete notification",
+                Size = new Size(66, 28),
+                Location = new Point(card.Width - 76, 10),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(65, 45, 105),
+                ForeColor = Color.White
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += async (_, _) =>
+            {
+                button.Enabled = false;
+                await DeleteNotificationsAsync(userId, notificationId, clearAll: false, live);
+                if (!button.IsDisposed)
+                    button.Enabled = true;
+            };
+            card.Controls.Add(button);
+        }
+
+        private async void ClearAll_Click(object? sender, EventArgs e)
+        {
+            int userId = UserSession.UserID;
+            if (clearing || userId <= 0 || !hasNotifications)
                 return;
 
+            if (MessageBox.Show(this, "Delete all notifications for your account?", "Clear All Notifications",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            clearing = true;
+            btnClearAll.Enabled = false;
             try
             {
-                string query = @"
-                    UPDATE dbo.Notifications
-                    SET IsRead = 1
-                    WHERE NotificationID =
-                        @NotificationID
-                    AND UserID = @UserID
-                    AND IsRead = 0";
-
-                DatabaseHelper.ExecuteNonQuery(
-                    query,
-
-                    new SqlParameter(
-                        "@NotificationID",
-                        notificationID
-                    ),
-
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                RefreshNotifications();
-                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
+                await DeleteNotificationsAsync(userId, null, clearAll: true);
             }
-            catch (Exception ex)
+            finally
             {
-                MessageBox.Show(
-                    ex.Message,
-                    "Notification Error"
-                );
+                clearing = false;
+                if (!IsDisposed)
+                    btnClearAll.Enabled = hasNotifications && UserSession.IsLoggedIn;
             }
         }
 
-        // ==============================
-        // Mark All as Read
-        // ==============================
-
-        private void btnMarkAllRead_Click(
-            object sender,
-            EventArgs e)
+        private async Task DeleteNotificationsAsync(int userId, int? notificationId, bool clearAll,
+            NetworkNotificationEntry? live = null)
         {
-            SecurityNetworkingService.Instance.ClearUnsavedNotifications();
-
-            if (!UserSession.IsLoggedIn)
-            {
-                RefreshNotifications(silentOnError: true);
-                return;
-            }
-
             try
             {
-                string query = @"
-                    UPDATE dbo.Notifications
-                    SET IsRead = 1
-                    WHERE UserID = @UserID
-                    AND IsRead = 0";
-
-                DatabaseHelper.ExecuteNonQuery(
-                    query,
-
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                showUnreadOnly = false;
-
-                RefreshNotifications();
-                NotificationService.NotifyNotificationsChanged(UserSession.UserID);
+                await NotificationService.DeleteAsync(userId, notificationId, clearAll, live);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    ex.Message,
-                    "Notification Error"
-                );
+                System.Diagnostics.Debug.WriteLine(ex);
+                if (!IsDisposed && userId == UserSession.UserID)
+                    MessageBox.Show(this, "Unable to delete notifications. Please try again.",
+                        "Notifications", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void MarkNotificationAsRead(int notificationId, int userId)
+        {
+            if (userId <= 0 || userId != UserSession.UserID)
+                return;
+            try
+            {
+                await DatabaseHelper.ExecuteNonQueryAsync("""
+                    UPDATE dbo.Notifications SET IsRead = 1
+                    WHERE NotificationID = @NotificationID AND UserID = @UserID AND IsRead = 0;
+                    """, CancellationToken.None, new SqlParameter("@NotificationID", notificationId),
+                    new SqlParameter("@UserID", userId));
+                NotificationService.NotifyNotificationsChanged(userId);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && userId == UserSession.UserID)
+                    MessageBox.Show(this, ex.Message, "Notification Error");
+            }
+        }
+
+        private async void btnMarkAllRead_Click(object sender, EventArgs e)
+        {
+            int userId = UserSession.UserID;
+            if (userId <= 0)
+                return;
+            try
+            {
+                btnMarkAllRead.Enabled = false;
+                await DatabaseHelper.ExecuteNonQueryAsync("""
+                    UPDATE dbo.Notifications SET IsRead = 1 WHERE UserID = @UserID AND IsRead = 0;
+                    """, CancellationToken.None, new SqlParameter("@UserID", userId));
+
+                if (userId == UserSession.UserID)
+                {
+                    SecurityNetworkingService.Instance.ClearUnsavedNotifications();
+                    showUnreadOnly = false;
+                }
+                NotificationService.NotifyNotificationsChanged(userId);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && userId == UserSession.UserID)
+                {
+                    btnMarkAllRead.Enabled = true;
+                    MessageBox.Show(this, ex.Message, "Notification Error");
+                }
             }
         }
 

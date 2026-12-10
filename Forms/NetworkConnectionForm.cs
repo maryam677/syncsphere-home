@@ -322,6 +322,7 @@ namespace WinFormsApp2.Forms
                     prompt.ActiveControl = password;
                     prompt.AcceptButton = signIn;
                     prompt.CancelButton = cancel;
+                    WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(prompt, popup: true);
                     if (prompt.ShowDialog(this) == DialogResult.OK)
                     {
                         Task authentication;

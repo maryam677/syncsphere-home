@@ -52,7 +52,7 @@ namespace WinFormsApp2.Controls
 
             if (selected)
             {
-                using (Pen ring = new Pen(Color.FromArgb(248, 250, 252), 2f))
+                using (Pen ring = new Pen(ThemeManager.Accent(Color.FromArgb(248, 250, 252)), 2f))
                 {
                     g.DrawEllipse(ring, x + 1, y + 1, size - 2, size - 2);
                 }

@@ -25,12 +25,32 @@ namespace SmartHome{
         private readonly CancellationTokenSource energyDataLifetime = new();
         private readonly CancellationToken energyDataToken;
         private bool loadingEnergyData;
+        private int overviewVersion;
+        private DateTime nextLivePoll;
+        private object[][]? renderedOverview;
+        private readonly System.Windows.Forms.ToolTip ecoInfo = new();
+        private (decimal Normal, decimal Reduced)? liveDemand;
+        private readonly Label currentDemand = new()
+        {
+            AutoSize = true, BackColor = Color.Transparent, ForeColor = Color.White, Location = new Point(21, 95), Text = "Current: N/A"
+        };
         private bool EnergyDataUnavailable => energyDataToken.IsCancellationRequested || IsDisposed || Disposing;
 
         public Energycontrol()
         {
             energyDataToken = energyDataLifetime.Token;
             InitializeComponent();
+            pnluse.Controls.Add(currentDemand);
+            lblsaving.Width = pnleco.ClientSize.Width - lblsaving.Left - 12;
+            lblsaving.Text = "Saving — W now";
+            foreach (Control control in pnlmydev.Controls)
+                control.Hide();
+            foreach (Control control in pnltop.Controls)
+                control.Visible = control == lbltop;
+            chkeco.Enabled = false;
+            lblcost.Text = "Est. cost";
+            label5.Text = "Est. CO₂";
+            lbltotal.Text = "Total energy";
             lblene.Text += " · Includes simulated usage";
 
             Action updateClock = () =>
@@ -51,13 +71,24 @@ namespace SmartHome{
 
             clockTimer = new System.Windows.Forms.Timer();
             clockTimer.Interval = 1000; // 1000 مللي ثانية = ثانية واحدة
-            clockTimer.Tick += (s, e) => updateClock();
+            clockTimer.Tick += (_, _) =>
+            {
+                updateClock();
+                if (Visible && DateTime.UtcNow >= nextLivePoll)
+                {
+                    nextLivePoll = DateTime.UtcNow.AddSeconds(5);
+                    _ = LoadEcoModeAsync();
+                }
+            };
             clockTimer.Start();
 
             Disposed += (_, _) =>
             {
+                EnergySettingsService.Changed -= OnEcoSettingsChanged;
+                SecurityNetworkingService.Instance.DeviceUpdateReceived -= OnEnergyDeviceUpdate;
                 clockTimer.Stop();
                 clockTimer.Dispose();
+                ecoInfo.Dispose();
                 energyDataLifetime.Cancel();
                 energyDataLifetime.Dispose();
                 DisposeEnergyReportModule();
@@ -109,6 +140,8 @@ namespace SmartHome{
 
             if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
             {
+                EnergySettingsService.Changed += OnEcoSettingsChanged;
+                SecurityNetworkingService.Instance.DeviceUpdateReceived += OnEnergyDeviceUpdate;
                 InitializeEnergyReportModule();
             }
 
@@ -141,108 +174,105 @@ namespace SmartHome{
                     }
 
                     // رسم البرواز الناعم
-                    using (Pen pen = new Pen(borderColor, 1.5f))
+                    using (Pen pen = new Pen(ThemeManager.Line(borderColor), 1.5f))
                     {
                         e.Graphics.DrawPath(pen, path);
                     }
                 }
             };
         }
-        private async Task LoadEnergySummaryAsync()
+        private void OnEnergyDeviceUpdate(DeviceUpdatePayload update) =>
+            UiThreadHelper.RunSafe(this, () =>
+            {
+                if (Visible)
+                {
+                    _ = LoadEcoModeAsync();
+                    RefreshSimulatedEnergy();
+                }
+            });
+
+        private async Task LoadEnergyOverviewAsync()
         {
-            if (EnergyDataUnavailable)
-                return;
-            if (!UserSession.IsLoggedIn)
+            int userId = UserSession.UserID;
+            if (EnergyDataUnavailable || userId <= 0)
                 return;
 
+            int version = ++overviewVersion;
             try
             {
-                using DataTable dt = await DatabaseHelper.ExecuteQueryAsync(
-                    @"SELECT
-                COALESCE(SUM(
-                    CASE
-                        WHEN CAST(E.ReadingTime AS DATE)
-                             = CAST(GETDATE() AS DATE)
-                        THEN E.EnergyKWh
-                        ELSE 0
-                    END), 0) AS TodayUsage,
+                bool tracksSavings = await EnergySettingsService.HasRecordedSavingsAsync(energyDataToken);
+                string savings = tracksSavings ? "SUM(E.EcoSavingsKWh)" : "CAST(NULL AS decimal(16,8))";
+                using DataTable table = await DatabaseHelper.ExecuteQueryAsync($"""
+                    SELECT R.RoomID, R.RoomName, D.DeviceID, D.DeviceName, D.DeviceType, D.IsOn, D.IsOnline,
+                        CASE WHEN {LightingRepository.TypeSql} IN {LightingRepository.LightTypes}
+                            THEN {LightingRepository.SavedLevelSql} ELSE 100 END AS Brightness,
+                        ES.IsEcoModeEnabled AS Eco,
+                        COALESCE(SUM(E.EnergyKWh), 0) AS TotalEnergy,
+                        COALESCE(SUM(CASE WHEN E.ReadingTime >= @Today AND E.ReadingTime < DATEADD(day, 1, @Today)
+                            THEN E.EnergyKWh END), 0) AS TodayEnergy,
+                        {savings} AS SavedEnergy,
+                        ES.ElectricityRate AS Rate, ES.CO2Factor AS Co2, ES.CurrencyCode AS Currency
+                    FROM dbo.Users U
+                    LEFT JOIN dbo.EnergySettings ES ON ES.UserID = U.UserID
+                    LEFT JOIN dbo.Rooms R ON R.UserID = U.UserID
+                    LEFT JOIN dbo.Devices D ON D.RoomID = R.RoomID
+                    LEFT JOIN dbo.DeviceLightingSettings S ON S.DeviceID = D.DeviceID
+                    LEFT JOIN dbo.LightingSettings F ON F.RoomID = R.RoomID
+                    LEFT JOIN dbo.EnergyReadings E ON E.DeviceID = D.DeviceID
+                    WHERE U.UserID = @UserID
+                    GROUP BY R.RoomID, R.RoomName, D.DeviceID, D.DeviceName, D.DeviceType, D.IsOn, D.IsOnline,
+                        S.Brightness, F.Brightness, ES.IsEcoModeEnabled, ES.ElectricityRate, ES.CO2Factor, ES.CurrencyCode
+                    ORDER BY D.DeviceID;
+                    """, energyDataToken, new SqlParameter("@UserID", userId),
+                    new SqlParameter("@Today", SqlDbType.Date) { Value = DateTime.Today });
 
-                COALESCE(SUM(E.EnergyKWh), 0) AS TotalEnergy,
-
-                S.ElectricityRate,
-                S.CO2Factor,
-                S.CurrencyCode
-
-              FROM dbo.EnergySettings S
-
-              LEFT JOIN dbo.Rooms R
-                  ON S.UserID = R.UserID
-
-              LEFT JOIN dbo.Devices D
-                  ON R.RoomID = D.RoomID
-
-              LEFT JOIN dbo.EnergyReadings E
-                  ON D.DeviceID = E.DeviceID
-
-              WHERE S.UserID = @UserID
-
-              GROUP BY
-                  S.ElectricityRate,
-                  S.CO2Factor,
-                  S.CurrencyCode",
-
-                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
-                );
-
-                if (EnergyDataUnavailable)
+                if (EnergyDataUnavailable || userId != UserSession.UserID || version != overviewVersion || table.Rows.Count == 0)
                     return;
 
-                if (dt.Rows.Count == 0)
-                {
-                    label7.Text = "N/A";
-                    lblnum.Text = "N/A";
-                    label2.Text = "N/A";
-                    label4.Text = "N/A";
+                DataRow[] rows = table.Rows.Cast<DataRow>().ToArray();
+                var devices = rows.Where(row => !row.IsNull("DeviceID")).ToArray();
+                DataRow settings = rows[0];
+                decimal? rate = settings.Field<decimal?>("Rate");
+                decimal? co2 = settings.Field<decimal?>("Co2");
+                string currency = settings.Field<string>("Currency")?.Trim() ?? "";
+                decimal total = devices.Sum(row => row.Field<decimal>("TotalEnergy"));
+                decimal today = devices.Sum(row => row.Field<decimal>("TodayEnergy"));
+                decimal saved = devices.Sum(row => row.Field<decimal?>("SavedEnergy") ?? 0m);
+
+                lblene.Text = NetworkManager.Instance.IsAuthenticated
+                    ? "Simulated energy · Authenticated TCP"
+                    : "Simulated energy · Local SQL";
+                ecoInfo.SetToolTip(lblene, "The readings are modeled consumption estimates.");
+                label7.Text = $"{today:0.00##} kWh";
+                lblnum.Text = $"{total:0.00##} kWh";
+                label2.Text = FormatCost(total, rate, currency);
+                label4.Text = co2.HasValue ? $"{total * co2:F2} kg" : "No factor";
+                ecoInfo.SetToolTip(label2, rate.HasValue
+                    ? $"Configured flat tariff: {rate:0.####} {currency}/kWh"
+                    : "No electricity tariff has been configured.");
+                ecoInfo.SetToolTip(label4, co2.HasValue
+                    ? $"Configured estimate: {co2:0.####} kg CO₂/kWh"
+                    : "No emissions factor has been configured.");
+                ecoInfo.SetToolTip(lblsaving, devices.Any(row => !row.IsNull("SavedEnergy"))
+                    ? $"Recorded savings: {saved:0.0000} kWh · {FormatCost(saved, rate, currency)} · " +
+                        (co2.HasValue ? $"{saved * co2:0.####} kg CO₂ avoided (est.)" : "CO₂ factor unavailable")
+                    : "Historical Eco savings have not been recorded.");
+
+                if (renderedOverview is { } prior && prior.Length == rows.Length &&
+                    rows.Select((row, index) => row.ItemArray.SequenceEqual(prior[index])).All(equal => equal))
                     return;
-                }
 
-                DataRow row = dt.Rows[0];
-
-                decimal todayUsage =
-                    Convert.ToDecimal(row["TodayUsage"]);
-
-                decimal totalEnergy =
-                    Convert.ToDecimal(row["TotalEnergy"]);
-
-                decimal electricityRate =
-                    Convert.ToDecimal(row["ElectricityRate"]);
-
-                decimal co2Factor =
-                    Convert.ToDecimal(row["CO2Factor"]);
-
-                string currency =
-                    row["CurrencyCode"].ToString().Trim();
-
-                decimal totalCost =
-                    totalEnergy * electricityRate;
-
-                decimal co2Emissions =
-                    totalEnergy * co2Factor;
-
-                label7.Text = $"{todayUsage:0.00##} kWh";
-
-                lblnum.Text = $"{totalEnergy:0.00##} kWh";
-
-                label2.Text = $"{totalCost:F2} {currency}";
-
-                label4.Text = $"{co2Emissions:F2} kg";
+                RenderRoomEnergy(rows, total, rate, currency, devices.Length);
+                RenderTopDevices(devices.OrderByDescending(row => row.Field<decimal>("TotalEnergy")).Take(5).ToArray());
+                RenderMyDevices(devices);
+                renderedOverview = rows.Select(row => row.ItemArray).ToArray();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                ReportEnergyReadError(
-                    "Unable to load energy summary: " + ex.Message);
+                ReportEnergyReadError("Unable to load energy overview: " + ex.Message);
             }
         }
+
         private void ConfigureRoomEnergyGrid()
         {
             dgvRooms.Columns.Clear();
@@ -277,93 +307,26 @@ namespace SmartHome{
             dgvRooms.DefaultCellStyle.SelectionForeColor = Color.White;
         }
 
-        private async Task LoadRoomsGridAsync()
+        private static string FormatCost(decimal kwh, decimal? rate, string currency) =>
+            rate.HasValue ? $"{kwh * rate:F2} {currency}" : "No tariff";
+
+        private void RenderRoomEnergy(DataRow[] rows, decimal total, decimal? rate, string currency, int deviceCount)
         {
-            if (EnergyDataUnavailable)
-                return;
+            int firstRow = dgvRooms.FirstDisplayedScrollingRowIndex;
+            dgvRooms.Rows.Clear();
 
-            decimal totalEnergy = 0;
-            decimal totalCost = 0;
-            int totalDevices = 0;
-            string currency = "";
-
-            try
+            foreach (var room in rows.Where(row => !row.IsNull("RoomID"))
+                .GroupBy(row => row.Field<int>("RoomID"))
+                .OrderBy(group => group.First().Field<string>("RoomName")))
             {
-                using DataTable dt = await DatabaseHelper.ExecuteQueryAsync(
-                    @"SELECT
-              R.RoomName,
-              COUNT(DISTINCT D.DeviceID) AS DeviceCount,
-              COALESCE(SUM(E.EnergyKWh), 0) AS Energy,
-              S.ElectricityRate,
-              S.CurrencyCode
-          FROM dbo.Rooms R
-          INNER JOIN dbo.EnergySettings S
-              ON R.UserID = S.UserID
-          LEFT JOIN dbo.Devices D
-              ON R.RoomID = D.RoomID
-          LEFT JOIN dbo.EnergyReadings E
-              ON D.DeviceID = E.DeviceID
-          WHERE R.UserID = @UserID
-          GROUP BY R.RoomID,
-                   R.RoomName,
-                   S.ElectricityRate,
-                   S.CurrencyCode
-          ORDER BY R.RoomName",
-
-                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
-                );
-
-                if (EnergyDataUnavailable)
-                    return;
-
-                dgvRooms.Rows.Clear();
-                foreach (DataRow row in dt.Rows)
-                {
-                    decimal energy =
-                        Convert.ToDecimal(row["Energy"]);
-
-                    decimal rate =
-                        Convert.ToDecimal(row["ElectricityRate"]);
-
-                    decimal cost = energy * rate;
-
-                    int devices =
-                        Convert.ToInt32(row["DeviceCount"]);
-
-                    currency =
-                        row["CurrencyCode"].ToString().Trim();
-
-                    dgvRooms.Rows.Add(
-                        row["RoomName"].ToString(),
-                        $"{energy:0.00##} kWh",
-                        $"{cost:F2} {currency}",
-                        devices
-                    );
-
-                    totalEnergy += energy;
-                    totalCost += cost;
-                    totalDevices += devices;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                if (EnergyDataUnavailable)
-                    return;
-                dgvRooms.Rows.Clear();
-                ReportEnergyReadError(
-                    "Unable to load room energy: " + ex.Message);
+                decimal energy = room.Sum(row => row.Field<decimal>("TotalEnergy"));
+                dgvRooms.Rows.Add(room.First().Field<string>("RoomName"), $"{energy:0.00##} kWh",
+                    FormatCost(energy, rate, currency), room.Count(row => !row.IsNull("DeviceID")));
             }
 
-            if (EnergyDataUnavailable)
-                return;
-
-            dgvRooms.Rows.Add(
-                "Total",
-                $"{totalEnergy:0.00##} kWh",
-                $"{totalCost:F2} {currency}",
-                totalDevices
-            );
-
+            dgvRooms.Rows.Add("Total", $"{total:0.00##} kWh", FormatCost(total, rate, currency), deviceCount);
+            if (firstRow >= 0 && firstRow < dgvRooms.Rows.Count)
+                dgvRooms.FirstDisplayedScrollingRowIndex = firstRow;
 
             DataGridViewRow totalRow = dgvRooms.Rows[dgvRooms.Rows.Count - 1];
             totalRow.DefaultCellStyle.BackColor = Color.FromArgb(26, 38, 84);
@@ -377,7 +340,7 @@ namespace SmartHome{
         {
             pnl.Paint += (s, e) =>
             {
-                using (Pen pen = new Pen(borderColor, 1))
+                using (Pen pen = new Pen(ThemeManager.Line(borderColor), 1))
                 {
                     e.Graphics.DrawRectangle(pen, 0, 0, pnl.Width - 1, pnl.Height - 1);
                 }
@@ -518,14 +481,9 @@ namespace SmartHome{
             loadingEnergyData = true;
             try
             {
-                await LoadRoomsGridAsync();
-                await LoadEnergySummaryAsync();
+                await Task.WhenAll(LoadEnergyOverviewAsync(), LoadEcoModeAsync());
                 await LoadMonthlyEnergyAsync();
-                await LoadEcoModeAsync();
                 await LoadSolarBatteryAsync();
-                await LoadTopDevicesAsync();
-                if (!EnergyDataUnavailable)
-                    await LoadMyDevicesAsync();
                 await LoadWeatherForecastAsync();
                 await LoadMonthlySummaryAsync();
                 await LoadPeakUsageAsync();
@@ -537,46 +495,33 @@ namespace SmartHome{
             finally
             {
                 loadingEnergyData = false;
+                if (simulatedRefreshPending)
+                    RefreshSimulatedEnergy();
             }
         }
 
         private bool refreshingSimulatedEnergy;
+        private bool simulatedRefreshPending;
 
         internal async void RefreshSimulatedEnergy()
         {
-            if (EnergyDataUnavailable || !UserSession.IsLoggedIn || loadingEnergyData || refreshingSimulatedEnergy)
+            if (EnergyDataUnavailable || !UserSession.IsLoggedIn)
                 return;
 
+            simulatedRefreshPending = true;
+            if (loadingEnergyData || refreshingSimulatedEnergy)
+                return;
+
+            simulatedRefreshPending = false;
             refreshingSimulatedEnergy = true;
             try
             {
-                await LoadEnergySummaryAsync();
+                await LoadEnergyOverviewAsync();
                 await LoadMonthlyEnergyAsync();
                 await LoadMonthlySummaryAsync();
                 await LoadPeakUsageAsync();
                 await LoadEnergyChangesAsync();
-                await LoadTopDevicesAsync();
-
-                if (EnergyDataUnavailable)
-                    return;
-
-                int roomRow = dgvRooms.FirstDisplayedScrollingRowIndex;
-                await LoadRoomsGridAsync();
-                if (EnergyDataUnavailable)
-                    return;
-
-                if (roomRow >= 0 && roomRow < dgvRooms.Rows.Count)
-                    dgvRooms.FirstDisplayedScrollingRowIndex = roomRow;
-
-                var oldList = pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll);
-                Point offset = oldList?.AutoScrollPosition ?? Point.Empty;
-                await LoadMyDevicesAsync();
-                if (EnergyDataUnavailable)
-                    return;
-
-                var newList = pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll);
-                if (newList is not null)
-                    newList.AutoScrollPosition = new Point(-offset.X, -offset.Y);
+                await LoadSolarBatteryAsync();
             }
             catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested)
             {
@@ -584,6 +529,8 @@ namespace SmartHome{
             finally
             {
                 refreshingSimulatedEnergy = false;
+                if (simulatedRefreshPending)
+                    RefreshSimulatedEnergy();
             }
         }
 
@@ -592,11 +539,9 @@ namespace SmartHome{
         {
             if (EnergyDataUnavailable)
                 return;
-
-            if (refreshingSimulatedEnergy)
-                System.Diagnostics.Debug.WriteLine(message);
-            else
-                MessageBox.Show(message, title, buttons, icon);
+            System.Diagnostics.Debug.WriteLine(message);
+            lblene.Text = message.Split(['\r', '\n', ':'], 2)[0];
+            ecoInfo.SetToolTip(lblene, message);
         }
 
         private void label13_Click(object sender, EventArgs e)
@@ -609,39 +554,49 @@ namespace SmartHome{
 
         }
 
-        private bool isLoadingEco = true;      // الطاقه الموفره
+        private bool isLoadingEco = true;
+        private bool ecoReadInProgress;
+        private bool ecoRefreshRequested;
+        private bool savingEco;
+        private bool confirmedEco;
+        private bool ecoSaveFailed;
 
-        private void checkBox1_CheckedChanged(object sender, EventArgs e)  
+        private void OnEcoSettingsChanged(int userId) =>
+            UiThreadHelper.RunSafe(this, () => _ = LoadEcoModeAsync());
+
+        private async void checkBox1_CheckedChanged(object sender, EventArgs e)
         {
-            
-
             UpdateEcoUI();
-
-            if (isLoadingEco || !UserSession.IsLoggedIn)
+            RenderDemand(chkeco.Checked);
+            int userId = UserSession.UserID;
+            if (isLoadingEco || savingEco || userId <= 0)
                 return;
 
+            savingEco = true;
+            chkeco.Enabled = false;
             try
             {
-                int rows = DatabaseHelper.ExecuteNonQuery(
-                    @"UPDATE dbo.EnergySettings
-              SET IsEcoModeEnabled = @Enabled,
-                  UpdatedAt = SYSDATETIME()
-              WHERE UserID = @UserID",
-
-                    new SqlParameter("@Enabled", chkeco.Checked),
-                    new SqlParameter("@UserID", UserSession.UserID)
-                );
-
-                if (rows == 0)
-                    throw new Exception("Energy settings not found.");
+                await EnergySettingsService.SaveEcoModeAsync(userId, chkeco.Checked);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
-                isLoadingEco = true;
-                chkeco.Checked = !chkeco.Checked;
-                isLoadingEco = false;
-
-                ReportEnergyReadError("Error: " + ex.Message);
+                ecoSaveFailed = true;
+                if (!EnergyDataUnavailable && userId == UserSession.UserID)
+                {
+                    chkeco.Checked = confirmedEco;
+                    RenderDemand(confirmedEco);
+                }
+                ReportEnergyReadError("Unable to save Eco Mode: " + ex.Message);
+            }
+            finally
+            {
+                savingEco = false;
+                if (!EnergyDataUnavailable && userId == UserSession.UserID)
+                {
+                    await LoadEcoModeAsync();
+                    if (!EnergyDataUnavailable)
+                        RefreshSimulatedEnergy();
+                }
             }
         }
 
@@ -665,44 +620,64 @@ namespace SmartHome{
             }
         }
 
+        private void RenderDemand(bool enabled)
+        {
+            if (liveDemand is not { } demand)
+                return;
+            currentDemand.Text = $"Current: {(enabled ? demand.Reduced : demand.Normal):0.##} W";
+            lblsaving.Text = $"Saving {(enabled ? demand.Normal - demand.Reduced : 0m):0.##} W now";
+            RenderBatteryRuntime(enabled ? demand.Reduced : demand.Normal);
+        }
+
         private async Task LoadEcoModeAsync()
         {
-            if (EnergyDataUnavailable)
+            int userId = UserSession.UserID;
+            if (EnergyDataUnavailable || userId <= 0)
                 return;
-            isLoadingEco = true;
-            chkeco.Enabled = false;
 
+            ecoRefreshRequested = true;
+            if (ecoReadInProgress || savingEco)
+                return;
+
+            ecoReadInProgress = true;
             try
             {
-                object? result = await DatabaseHelper.ExecuteScalarAsync(
-                    @"SELECT IsEcoModeEnabled
-                     FROM dbo.EnergySettings
-                     WHERE UserID = @UserID",
-
-                    energyDataToken, new SqlParameter("@UserID", UserSession.UserID)
-                );
-
-                if (EnergyDataUnavailable)
-                    return;
-
-                if (result != null && result != DBNull.Value)
+                while (ecoRefreshRequested && !savingEco && !EnergyDataUnavailable)
                 {
-                    chkeco.Checked = Convert.ToBoolean(result);
+                    ecoRefreshRequested = false;
+                    var (enabled, normal, reduced) = await EnergyPowerModel.ReadLiveAsync(userId, energyDataToken);
+                    if (EnergyDataUnavailable || userId != UserSession.UserID || savingEco)
+                        return;
+                    if (ecoRefreshRequested)
+                        continue;
+
+                    isLoadingEco = true;
+                    confirmedEco = enabled;
+                    chkeco.Checked = enabled;
                     UpdateEcoUI();
+                    isLoadingEco = false;
+                    ecoSaveFailed = false;
                     chkeco.Enabled = true;
-                }
-                else
-                {
-                    lblactive.Text = "Unavailable";
+                    liveDemand = (normal, reduced);
+                    RenderDemand(enabled);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested) { }
+            catch (Exception ex)
             {
-                ReportEnergyReadError("Error: " + ex.Message);
+                System.Diagnostics.Debug.WriteLine("Unable to refresh Eco Mode: " + ex.Message);
+                if (!EnergyDataUnavailable && !savingEco)
+                {
+                    liveDemand = null;
+                    currentDemand.Text = "Current: unavailable";
+                    lblsaving.Text = "Live savings unavailable";
+                    if (isLoadingEco || ecoSaveFailed)
+                        lblactive.Text = "Unavailable";
+                }
             }
             finally
             {
-                isLoadingEco = false;
+                ecoReadInProgress = false;
             }
         }
 
@@ -877,7 +852,7 @@ namespace SmartHome{
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             using (Font titleFont = new Font("Segoe UI", 10f, FontStyle.Bold))
-            using (SolidBrush titleBrush = new SolidBrush(Color.White))
+            using (SolidBrush titleBrush = new SolidBrush(ThemeManager.Text(Color.White)))
             {
                 g.DrawString("Monthly Usage (kWh)", titleFont, titleBrush, 15, 10);
             }
@@ -901,10 +876,10 @@ namespace SmartHome{
             if (chartWidth <= 0 || chartHeight <= 0) return;
 
             // 3. رسم المحاور (X و Y) وخطوط الشبكة
-            using (Pen axisPen = new Pen(Color.FromArgb(90, 110, 160), 1.5f))
-            using (Pen gridPen = new Pen(Color.FromArgb(35, 48, 90), 1f))
+            using (Pen axisPen = new Pen(ThemeManager.Line(Color.FromArgb(90, 110, 160)), 1.5f))
+            using (Pen gridPen = new Pen(ThemeManager.Line(Color.FromArgb(35, 48, 90)), 1f))
             using (Font labelFont = new Font("Segoe UI", 8.5f, FontStyle.Regular))
-            using (SolidBrush textBrush = new SolidBrush(Color.LightGray))
+            using (SolidBrush textBrush = new SolidBrush(ThemeManager.Text(Color.LightGray)))
             {
                 g.DrawLine(axisPen, leftMargin, topMargin, leftMargin, topMargin + chartHeight);
                 g.DrawLine(axisPen, leftMargin, topMargin + chartHeight, leftMargin + chartWidth, topMargin + chartHeight);
@@ -1088,7 +1063,7 @@ namespace SmartHome{
             );
 
             using (Pen bgPen = new Pen(
-                Color.FromArgb(35, 48, 95),
+                ThemeManager.Line(Color.FromArgb(35, 48, 95)),
                 thickness))
             {
                 g.DrawArc(bgPen, rect, 0, 360);
@@ -1136,7 +1111,7 @@ namespace SmartHome{
             using (Font font =
                 new Font("Segoe UI", 14, FontStyle.Bold))
             using (Brush textBrush =
-                new SolidBrush(Color.White))
+                new SolidBrush(ThemeManager.Text(Color.White)))
             using (StringFormat sf = new StringFormat())
             {
                 sf.Alignment = StringAlignment.Center;

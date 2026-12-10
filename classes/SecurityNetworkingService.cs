@@ -54,7 +54,8 @@ namespace WinFormsApp2.classes
         string NotificationType,
         DateTime Timestamp,
         bool PersistedToDatabase,
-        string SourceMessageType);
+        string SourceMessageType,
+        int UserId = 0);
 
     public sealed record NetworkSendResult(
         bool Sent,
@@ -174,12 +175,16 @@ namespace WinFormsApp2.classes
             }
         }
 
-        public IReadOnlyList<NetworkNotificationEntry> GetRecentUnsavedNotifications(int maxCount = 20)
+        public IReadOnlyList<NetworkNotificationEntry> GetRecentUnsavedNotifications(int maxCount = 20) =>
+            GetUnsavedNotificationsForUser(UserSession.UserID, maxCount);
+
+        internal IReadOnlyList<NetworkNotificationEntry> GetUnsavedNotificationsForUser(
+            int userId, int maxCount = MaxLiveNotifications)
         {
             lock (_stateLock)
             {
                 return _recentNotifications
-                    .Where(item => !item.PersistedToDatabase)
+                    .Where(item => item.UserId == userId && !item.PersistedToDatabase)
                     .Take(Math.Max(0, maxCount))
                     .ToArray();
             }
@@ -190,6 +195,7 @@ namespace WinFormsApp2.classes
             lock (_stateLock)
             {
                 return _recentNotifications
+                    .Where(item => item.UserId == UserSession.UserID)
                     .Take(Math.Max(0, maxCount))
                     .ToArray();
             }
@@ -199,7 +205,39 @@ namespace WinFormsApp2.classes
         {
             lock (_stateLock)
             {
-                _recentNotifications.RemoveAll(item => !item.PersistedToDatabase);
+                _recentNotifications.RemoveAll(item => item.UserId == UserSession.UserID && !item.PersistedToDatabase);
+            }
+        }
+
+        internal void RemoveCachedNotifications(IEnumerable<NetworkNotificationEntry> notifications)
+        {
+            var entries = notifications.ToHashSet();
+            lock (_stateLock)
+                _recentNotifications.RemoveAll(entries.Contains);
+        }
+
+        internal async Task<bool> DeleteNotificationsAsync(int userId, int? notificationId, bool clearAll,
+            NetworkNotificationEntry? liveItem)
+        {
+            await _incomingLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (userId != UserSession.UserID)
+                    return false;
+
+                IReadOnlyList<NetworkNotificationEntry> live = clearAll ? GetUnsavedNotificationsForUser(userId)
+                    : liveItem?.UserId == userId ? new[] { liveItem } : Array.Empty<NetworkNotificationEntry>();
+                if (!clearAll && notificationId is null && live.Count == 0)
+                    return false;
+
+                bool changed = await NotificationService.DeleteStoredAsync(userId, notificationId, clearAll, live)
+                    .ConfigureAwait(false);
+                RemoveCachedNotifications(live);
+                return changed;
+            }
+            finally
+            {
+                _incomingLock.Release();
             }
         }
 
@@ -439,6 +477,16 @@ namespace WinFormsApp2.classes
                         HandleDeviceUpdate(message);
                         break;
 
+                    case "ENERGY_SETTINGS_CHANGED":
+                        if (IsConnected)
+                            EnergySettingsService.NotifyChanged(UserSession.UserID);
+                        break;
+
+                    case "NOTIFICATIONS_CHANGED":
+                        if (IsConnected)
+                            NotificationService.NotifyNotificationsChanged(UserSession.UserID);
+                        break;
+
                     case "ERROR":
                         HandleServerError(message);
                         break;
@@ -527,21 +575,33 @@ namespace WinFormsApp2.classes
 
             DateTime timestamp = message.ResolveTimestamp();
             int userId = UserSession.UserID;
+            if (userId <= 0)
+                return;
 
-            bool persistedNotification = false;
-            bool suppressedBySettings = false;
+            if (notificationType == "Device" && !string.IsNullOrWhiteSpace(message.DeviceName) &&
+                !text.Contains(message.DeviceName, StringComparison.OrdinalIgnoreCase))
+                text = $"{message.DeviceName}: {text}";
+
+            title = NotificationService.Truncate(title.Trim(), 100);
+            text = NotificationService.Truncate(text, 500);
+
+            bool persistedNotification;
+            bool suppressedBySettings;
+            NetworkNotificationEntry? entry = null;
 
             await _incomingLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (userId > 0)
+                if (userId != UserSession.UserID)
+                    return;
+
+                persistedNotification = NotificationService.TryCreateNotification(userId, title, text,
+                    notificationType, out suppressedBySettings, timestamp);
+                if (!suppressedBySettings)
                 {
-                    persistedNotification = NotificationService.TryCreateNotification(
-                        userId,
-                        title,
-                        text,
-                        notificationType,
-                        out suppressedBySettings, timestamp);
+                    entry = new NetworkNotificationEntry(title, text, notificationType, timestamp,
+                        persistedNotification, "BROADCAST", userId);
+                    RecordLiveNotification(entry);
                 }
             }
             finally
@@ -549,27 +609,13 @@ namespace WinFormsApp2.classes
                 _incomingLock.Release();
             }
 
-            var payload = new BroadcastMessagePayload(
-                Title: title,
-                Message: text,
-                NotificationType: notificationType,
-                Timestamp: timestamp,
-                PersistedToNotifications: persistedNotification);
-
-            if (!suppressedBySettings)
+            if (entry is not null)
             {
-                var notificationEntry = new NetworkNotificationEntry(
-                    title,
-                    text,
-                    notificationType,
-                    timestamp,
-                    persistedNotification,
-                    "BROADCAST");
-
-                RecordLiveNotification(notificationEntry);
-                SafeInvoke(NetworkNotificationReceived, notificationEntry);
+                SafeInvoke(NetworkNotificationReceived, entry);
+                NotificationService.NotifyNotificationsChanged(userId);
             }
-            SafeInvoke(BroadcastReceived, payload);
+            SafeInvoke(BroadcastReceived, new BroadcastMessagePayload(title, text, notificationType,
+                timestamp, persistedNotification));
         }
 
         private void HandleDeviceUpdate(NetworkMessage message)
@@ -653,6 +699,16 @@ namespace WinFormsApp2.classes
         {
             lock (_stateLock)
             {
+                int existing = _recentNotifications.FindIndex(item => item == entry with
+                {
+                    PersistedToDatabase = item.PersistedToDatabase
+                });
+                if (existing >= 0)
+                {
+                    if (_recentNotifications[existing].PersistedToDatabase && !entry.PersistedToDatabase)
+                        return;
+                    _recentNotifications.RemoveAt(existing);
+                }
                 _recentNotifications.Insert(0, entry);
                 if (_recentNotifications.Count > MaxLiveNotifications)
                     _recentNotifications.RemoveRange(MaxLiveNotifications, _recentNotifications.Count - MaxLiveNotifications);

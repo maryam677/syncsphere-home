@@ -15,7 +15,7 @@ internal sealed class EnergyConsumptionSimulator(int userId)
     private Task? stopTask;
 
     internal int UserId => userId;
-    internal event EventHandler? ReadingsRecorded;
+    internal event EventHandler? IntervalSampled;
 
     internal void Start()
     {
@@ -62,13 +62,14 @@ internal sealed class EnergyConsumptionSimulator(int userId)
                 previousTick = now;
 
                 // A suspended process cannot observe device state during missed intervals.
-                if (elapsed > Interval)
-                    elapsed = Interval;
+                if (elapsed > Interval * 2)
+                    continue;
 
                 try
                 {
-                    if (await RecordIntervalAsync(DateTimeOffset.UtcNow, elapsed, token).ConfigureAwait(false) > 0)
-                        ReadingsRecorded?.Invoke(this, EventArgs.Empty);
+                    await RecordIntervalAsync(DateTimeOffset.UtcNow, elapsed, token).ConfigureAwait(false);
+                    // A peer may have recorded the interval first. Refresh from SQL in either case.
+                    IntervalSampled?.Invoke(this, EventArgs.Empty);
                 }
                 catch (SqlException ex) when (!token.IsCancellationRequested)
                 {
@@ -116,15 +117,8 @@ internal sealed class EnergyConsumptionSimulator(int userId)
         command.Parameters.Clear();
         command.Parameters.Add("@UserID", SqlDbType.Int).Value = userId;
         command.Parameters.Add(new SqlParameter("@ReadingTime", SqlDbType.DateTime2) { Scale = 7, Value = readingTime });
-        command.CommandText = $"""
-            SELECT D.DeviceID, D.DeviceType,
-                   CASE WHEN {LightingRepository.TypeSql} IN {LightingRepository.LightTypes}
-                        THEN {LightingRepository.SavedLevelSql} ELSE 100 END
-            FROM dbo.Devices D WITH (UPDLOCK)
-            INNER JOIN dbo.Rooms R WITH (HOLDLOCK) ON R.RoomID = D.RoomID
-            LEFT JOIN dbo.DeviceLightingSettings S ON S.DeviceID=D.DeviceID
-            LEFT JOIN dbo.LightingSettings F ON F.RoomID=D.RoomID
-            WHERE R.UserID = @UserID AND D.IsOn = 1 AND D.IsOnline = 1
+        command.CommandText = EnergyPowerModel.ActiveDevicesSql(forRecording: true) + """
+
               AND NOT EXISTS (
                   SELECT 1 FROM dbo.EnergyReadings E
                   WHERE E.DeviceID = D.DeviceID AND E.ReadingTime = @ReadingTime
@@ -133,18 +127,19 @@ internal sealed class EnergyConsumptionSimulator(int userId)
 
         var readings = new List<Reading>();
         var nextRemainders = new Dictionary<int, decimal>();
+        decimal kwhPerWatt = elapsed.Ticks / (1000m * TimeSpan.TicksPerHour);
         using (var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(token).ConfigureAwait(false))
             {
                 int deviceId = reader.GetInt32(0);
                 string type = reader.GetString(1);
-                decimal watts = LightingRepository.IsLightingType(type)
-                    ? GetLightingWatts(reader.GetInt32(2)) : EstimateWatts(type);
-                decimal exact = watts * elapsed.Ticks / (1000m * TimeSpan.TicksPerHour);
+                var (normalWatts, actualWatts) = EnergyPowerModel.Watts(type, reader.GetInt32(2), reader.GetBoolean(3), reader.GetString(4));
+                decimal exact = actualWatts * kwhPerWatt;
+                decimal saved = decimal.Round((normalWatts - actualWatts) * kwhPerWatt, 8);
                 exact += remainders.GetValueOrDefault(deviceId);
                 decimal stored = Math.Max(0, decimal.Round(exact, 4, MidpointRounding.AwayFromZero));
-                readings.Add(new Reading(deviceId, stored));
+                readings.Add(new Reading(deviceId, stored, saved));
                 nextRemainders.Add(deviceId, exact - stored);
             }
         }
@@ -152,11 +147,15 @@ internal sealed class EnergyConsumptionSimulator(int userId)
         if (readings.Count == 0 || UserSession.UserID != userId)
             return 0;
 
+        command.CommandText = EnergySettingsService.HasSavingsSql;
+        bool recordsSavings = await command.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
         command.Parameters.Add("@Readings", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(readings);
-        command.CommandText = """
-            INSERT dbo.EnergyReadings (DeviceID, ReadingTime, EnergyKWh)
-            SELECT D.DeviceID, @ReadingTime, Reading.Kwh
-            FROM OPENJSON(@Readings) WITH (DeviceId int, Kwh decimal(12,4)) Reading
+        string savingsColumn = recordsSavings ? ", EcoSavingsKWh" : "";
+        string savingsValue = recordsSavings ? ", Reading.EcoSavingsKwh" : "";
+        command.CommandText = $"""
+            INSERT dbo.EnergyReadings (DeviceID, ReadingTime, EnergyKWh{savingsColumn})
+            SELECT D.DeviceID, @ReadingTime, Reading.Kwh{savingsValue}
+            FROM OPENJSON(@Readings) WITH (DeviceId int, Kwh decimal(12,4), EcoSavingsKwh decimal(16,8)) Reading
             INNER JOIN dbo.Devices D ON D.DeviceID = Reading.DeviceId
             INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
             WHERE R.UserID = @UserID AND D.IsOn = 1 AND D.IsOnline = 1
@@ -190,8 +189,7 @@ internal sealed class EnergyConsumptionSimulator(int userId)
     internal static decimal GetLightingWatts(int brightness) => 9m * brightness / 100m;
 
     // Typical running watts, not measured usage. Generic types use a modest smart-device estimate.
-    internal static int EstimateWatts(string deviceType) => string.Join(" ", deviceType.Trim().ToUpperInvariant()
-        .Split([' ', '-', '_', '\t'], StringSplitOptions.RemoveEmptyEntries)) switch
+    internal static int EstimateWatts(string deviceType) => EnergyPowerModel.Normalize(deviceType) switch
     {
         "LIGHTING" or "LIGHT" or "SMART LIGHT" or "BULB" or "SMART BULB" or "LED" => 9,
         "CAMERA" or "SECURITY CAMERA" or "SMART CAMERA" or "SECURITY" => 8,
@@ -204,11 +202,13 @@ internal sealed class EnergyConsumptionSimulator(int userId)
         "CURTAIN CONTROLLER" or "CURTAINS" or "SMART CURTAINS" => 5,
         "SPEAKER" or "SMART SPEAKER" or "SOUNDBAR" => 15,
         "FRIDGE" or "REFRIGERATOR" => 120,
+        "COMPUTER" or "PC" or "DESKTOP" or "DESKTOP COMPUTER" => 100,
+        "LAPTOP" or "NOTEBOOK" => 45,
         "FAN" or "SMART FAN" => 45,
         "HEATER" or "SPACE HEATER" => 1500,
         "WASHING MACHINE" or "WASHER" => 500,
         _ => 25
     };
 
-    private sealed record Reading(int DeviceId, decimal Kwh);
+    private sealed record Reading(int DeviceId, decimal Kwh, decimal EcoSavingsKwh);
 }

@@ -47,7 +47,11 @@ namespace WinFormsApp2.Controls
                 form.Load += (_, _) =>
                 {
                     form.SuspendLayout();
-                    try { Watch(form, popup); }
+                    try
+                    {
+                        Watch(form, popup);
+                        ThemeManager.Attach(form);
+                    }
                     finally { form.ResumeLayout(); }
                 };
         }
@@ -255,11 +259,11 @@ namespace WinFormsApp2.Controls
                 if (corners is null || control.Parent is not { } parent)
                     return;
 
-                Color background = parent is RoundedPanel rounded ? rounded.FillColor : parent.BackColor;
+                Color background = parent is RoundedPanel rounded ? ThemeManager.Surface(rounded.FillColor) : parent.BackColor;
                 while (background.A < 255 && parent.Parent is { } ancestor)
                 {
                     parent = ancestor;
-                    background = parent is RoundedPanel surface ? surface.FillColor : parent.BackColor;
+                    background = parent is RoundedPanel surface ? ThemeManager.Surface(surface.FillColor) : parent.BackColor;
                 }
 
                 var state = graphics.Save();

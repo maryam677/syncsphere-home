@@ -118,9 +118,17 @@ namespace SmartHome
                 "Last 7 Days",
                 "Last 30 Days",
                 "Last 6 Months",
-                "All Recorded Readings"
+                "All Recorded Readings",
+                "Today",
+                "Custom date range"
             });
             cmbEnergyReportPeriod.SelectedIndex = 1;
+            cmbEnergyReportPeriod.SelectedIndexChanged += (_, _) =>
+            {
+                lastEnergyReport = null;
+                if (btnExportEnergyReport != null)
+                    btnExportEnergyReport.Enabled = false;
+            };
 
             btnGenerateEnergyReport = new Button
             {
@@ -331,6 +339,42 @@ namespace SmartHome
             pnlEnergyReport.Focus();
         }
 
+        private bool TryChooseReportDates(out DateTime start, out DateTime end)
+        {
+            using var dialog = new Form
+            {
+                Text = "Energy report dates", ClientSize = new Size(360, 146),
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false,
+                MinimizeBox = false, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
+                BackColor = Color.FromArgb(32, 38, 77), ForeColor = Color.White
+            };
+            var first = new DateTimePicker { Format = DateTimePickerFormat.Short, Bounds = new Rectangle(120, 16, 213, 24),
+                MaxDate = DateTime.Today, Value = DateTime.Today.AddDays(-6), AccessibleName = "Start date" };
+            var last = new DateTimePicker { Format = DateTimePickerFormat.Short, Bounds = new Rectangle(120, 52, 213, 24),
+                MaxDate = DateTime.Today, AccessibleName = "End date" };
+            var ok = new Button { Text = "Apply", Bounds = new Rectangle(153, 101, 85, 30) };
+            var cancel = new Button { Text = "Cancel", Bounds = new Rectangle(248, 101, 85, 30), DialogResult = DialogResult.Cancel };
+            ok.Click += (_, _) =>
+            {
+                if (first.Value.Date > last.Value.Date)
+                    MessageBox.Show(dialog, "The start date must be on or before the end date.", "Energy report dates");
+                else
+                    dialog.DialogResult = DialogResult.OK;
+            };
+            dialog.Controls.AddRange([
+                new Label { Text = "Start date", AutoSize = true, Location = new Point(17, 20) },
+                new Label { Text = "End date", AutoSize = true, Location = new Point(17, 56) },
+                first, last, ok, cancel
+            ]);
+            dialog.AcceptButton = ok;
+            dialog.CancelButton = cancel;
+            WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(dialog, popup: true);
+            bool accepted = dialog.ShowDialog(this) == DialogResult.OK;
+            start = first.Value.Date;
+            end = last.Value.Date;
+            return accepted;
+        }
+
         private EnergyReportPeriod GetSelectedEnergyReportPeriod()
         {
             return (cmbEnergyReportPeriod?.SelectedIndex ?? 1) switch
@@ -338,6 +382,8 @@ namespace SmartHome
                 0 => EnergyReportPeriod.Last7Days,
                 1 => EnergyReportPeriod.Last30Days,
                 2 => EnergyReportPeriod.Last6Months,
+                4 => EnergyReportPeriod.Today,
+                5 => EnergyReportPeriod.Custom,
                 _ => EnergyReportPeriod.AllTime
             };
         }
@@ -364,6 +410,18 @@ namespace SmartHome
             // Clear any previous report immediately so a failed or cancelled run can never export stale data.
             lastEnergyReport = null;
             int runId = ++reportRunSequence;
+
+            DateTime? from = null;
+            DateTime? to = null;
+            if (period == EnergyReportPeriod.Custom)
+            {
+                if (btnExportEnergyReport != null)
+                    btnExportEnergyReport.Enabled = false;
+                if (!TryChooseReportDates(out DateTime start, out DateTime end))
+                    return;
+                from = start;
+                to = end;
+            }
 
             CancellationTokenSource currentCts = new CancellationTokenSource();
             energyReportCts = currentCts;
@@ -419,7 +477,7 @@ namespace SmartHome
                     userId,
                     period,
                     progress,
-                    token);
+                    token, from, to);
 
                 if (IsDisposed || Disposing)
                     return;
@@ -577,6 +635,8 @@ namespace SmartHome
 
         private void RenderEnergyReportResult(EnergyReportResult result)
         {
+            string Cost(decimal amount) => result.HasEnergySettings ? $"{amount:F2} {result.CurrencyCode}" : "No tariff";
+            string Co2(decimal amount) => result.HasEnergySettings ? $"{amount:F2} kg" : "No factor";
             SafeReportUiUpdate(() =>
             {
                 if (pbEnergyReport != null) pbEnergyReport.Value = 100;
@@ -587,10 +647,12 @@ namespace SmartHome
                     lblReportSummaryBanner.Text =
                         $"Period: {result.PeriodLabel}   |   " +
                         $"Total: {result.TotalEnergyKWh:0.00##} kWh   |   " +
-                        $"Cost: {result.TotalCost:F2} {result.CurrencyCode}   |   " +
-                        $"CO₂: {result.TotalCo2Kg:F2} kg   |   " +
-                        $"30-Day Est: {result.ProjectedMonthlyCost:F2} {result.CurrencyCode}   |   " +
-                        $"Eco Savings: ~{result.EstimatedEcoSavingsCost:F2} {result.CurrencyCode}   |   " +
+                        $"Cost: {Cost(result.TotalCost)}   |   " +
+                        $"CO₂: {Co2(result.TotalCo2Kg)}   |   " +
+                        $"30-Day Est: {Cost(result.ProjectedMonthlyCost)}   |   " +
+                        (result.HasRecordedEcoSavings
+                            ? $"Eco Savings: {Cost(result.EcoSavingsCost)}   |   "
+                            : "Eco Savings: Not recorded   |   ") +
                         $"Peak: {result.PeakHourSummary}";
                 }
 
@@ -608,8 +670,8 @@ namespace SmartHome
                                 item.ReadingsCount,
                                 $"{item.TotalEnergyKWh:0.00##} kWh",
                                 $"{item.AverageDailyKWh:0.00##} kWh",
-                                $"{item.EstimatedCost:F2} {result.CurrencyCode}",
-                                $"{item.Co2EmissionsKg:F2} kg",
+                                Cost(item.EstimatedCost),
+                                Co2(item.Co2EmissionsKg),
                                 $"{item.SharePercentage:0.0}%",
                                 item.PeakHourLabel,
                                 item.EfficiencyRating);
@@ -629,9 +691,9 @@ namespace SmartHome
                             result.TotalReadingsAnalyzed,
                             $"{result.TotalEnergyKWh:0.00##} kWh",
                             $"{result.ProjectedMonthlyEnergyKWh / 30m:0.00##} kWh",
-                            $"{result.TotalCost:F2} {result.CurrencyCode}",
-                            $"{result.TotalCo2Kg:F2} kg",
-                            "100.0%",
+                            $"{Cost(result.TotalCost)}",
+                            $"{Co2(result.TotalCo2Kg)}",
+                            result.TotalEnergyKWh > 0 ? "100.0%" : "0.0%",
                             result.PeakHourSummary,
                             $"Thread #{result.WorkerThreadId}");
 

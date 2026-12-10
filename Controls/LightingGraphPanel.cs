@@ -84,18 +84,18 @@ namespace WinFormsApp2.Controls
         private void DrawLineGraph(Graphics g, Rectangle area)
         {
             using (GraphicsPath bgPath = RoundedPanel.GetRoundedRectPath(area, 16))
-            using (SolidBrush bgBrush = new SolidBrush(AppColors.CardBackground))
+            using (SolidBrush bgBrush = new SolidBrush(ThemeManager.Surface(AppColors.CardBackground)))
             {
                 g.FillPath(bgBrush, bgPath);
             }
             using (GraphicsPath bgPath = RoundedPanel.GetRoundedRectPath(area, 16))
-            using (Pen borderPen = new Pen(AppColors.Border, 1f))
+            using (Pen borderPen = new Pen(ThemeManager.Line(AppColors.Border), 1f))
             {
                 g.DrawPath(borderPen, bgPath);
             }
 
             using (Font titleFont = new Font("Segoe UI", 11f, FontStyle.Bold))
-            using (SolidBrush titleBrush = new SolidBrush(AppColors.PrimaryText))
+            using (SolidBrush titleBrush = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
             {
                 g.DrawString("Brightness History", titleFont, titleBrush, area.X + 14, area.Y + 10);
             }
@@ -104,9 +104,9 @@ namespace WinFormsApp2.Controls
             Rectangle graphRect = new Rectangle(area.X + pad + 30, area.Y + 42, area.Width - pad * 2 - 30, area.Height - 72);
             if (graphRect.Width <= 0 || graphRect.Height <= 0) return;
 
-            using (Pen gridPen = new Pen(Color.FromArgb(40, AppColors.SecondaryText), 1f))
+            using (Pen gridPen = new Pen(Color.FromArgb(40, ThemeManager.Text(AppColors.SecondaryText)), 1f))
             using (Font labelFont = new Font("Segoe UI", 7.5f))
-            using (SolidBrush labelBrush = new SolidBrush(AppColors.SecondaryText))
+            using (SolidBrush labelBrush = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
             {
                 for (int v = 0; v <= 100; v += 25)
                 {
@@ -119,7 +119,7 @@ namespace WinFormsApp2.Controls
             if (brightnessHistory.Count == 0)
             {
                 using (Font msgFont = new Font("Segoe UI", 9f))
-                using (SolidBrush msgBrush = new SolidBrush(AppColors.SecondaryText))
+                using (SolidBrush msgBrush = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
                 using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 {
                     g.DrawString("Change lighting values\nto see the history graph", msgFont, msgBrush,
@@ -166,7 +166,7 @@ namespace WinFormsApp2.Controls
                 {
                     Color c = RoomColor(r);
                     using (SolidBrush dot = new SolidBrush(c))
-                    using (SolidBrush txt = new SolidBrush(AppColors.SecondaryText))
+                    using (SolidBrush txt = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
                     {
                         g.FillEllipse(dot, legendX, legendY + 2, 8, 8);
                         g.DrawString(Rooms[r].Name, legendFont, txt, legendX + 12, legendY);
@@ -179,18 +179,18 @@ namespace WinFormsApp2.Controls
         private void DrawBarChart(Graphics g, Rectangle area)
         {
             using (GraphicsPath bgPath = RoundedPanel.GetRoundedRectPath(area, 16))
-            using (SolidBrush bgBrush = new SolidBrush(AppColors.CardBackground))
+            using (SolidBrush bgBrush = new SolidBrush(ThemeManager.Surface(AppColors.CardBackground)))
             {
                 g.FillPath(bgBrush, bgPath);
             }
             using (GraphicsPath bgPath = RoundedPanel.GetRoundedRectPath(area, 16))
-            using (Pen borderPen = new Pen(AppColors.Border, 1f))
+            using (Pen borderPen = new Pen(ThemeManager.Line(AppColors.Border), 1f))
             {
                 g.DrawPath(borderPen, bgPath);
             }
 
             using (Font titleFont = new Font("Segoe UI", 11f, FontStyle.Bold))
-            using (SolidBrush titleBrush = new SolidBrush(AppColors.PrimaryText))
+            using (SolidBrush titleBrush = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
             {
                 g.DrawString("Room Comparison", titleFont, titleBrush, area.X + 14, area.Y + 10);
             }
@@ -205,7 +205,7 @@ namespace WinFormsApp2.Controls
             float barWidth = (float)chartRect.Width / count * 0.6f;
             float gap = (float)chartRect.Width / count;
 
-            using (Pen gridPen = new Pen(Color.FromArgb(30, AppColors.SecondaryText), 1f))
+            using (Pen gridPen = new Pen(Color.FromArgb(30, ThemeManager.Text(AppColors.SecondaryText)), 1f))
             {
                 for (int v = 0; v <= 100; v += 25)
                 {
@@ -251,7 +251,7 @@ namespace WinFormsApp2.Controls
 
                 string valText = room.Brightness + "%";
                 using (Font valFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
-                using (SolidBrush valBrush = new SolidBrush(AppColors.PrimaryText))
+                using (SolidBrush valBrush = new SolidBrush(ThemeManager.Text(AppColors.PrimaryText)))
                 using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center })
                 {
                     g.DrawString(valText, valFont, valBrush, bx + barWidth / 2, by - 18, sf);
@@ -259,14 +259,14 @@ namespace WinFormsApp2.Controls
 
                 string wattText = room.GetWatts().ToString("F1") + "W";
                 using (Font wattFont = new Font("Segoe UI", 7f))
-                using (SolidBrush wattBrush = new SolidBrush(AppColors.SecondaryText))
+                using (SolidBrush wattBrush = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
                 using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center })
                 {
                     g.DrawString(wattText, wattFont, wattBrush, bx + barWidth / 2, by - 6, sf);
                 }
 
                 using (Font nameFont = new Font("Segoe UI", 8f))
-                using (SolidBrush nameBrush = new SolidBrush(AppColors.SecondaryText))
+                using (SolidBrush nameBrush = new SolidBrush(ThemeManager.Text(AppColors.SecondaryText)))
                 using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center })
                 {
                     g.DrawString(room.Name, nameFont, nameBrush, bx + barWidth / 2, chartRect.Bottom + 6, sf);

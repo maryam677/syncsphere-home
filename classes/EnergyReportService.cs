@@ -17,7 +17,9 @@ namespace WinFormsApp2.classes
         Last7Days,
         Last30Days,
         Last6Months,
-        AllTime
+        AllTime,
+        Today,
+        Custom
     }
 
     public enum EnergyOperationState
@@ -38,6 +40,7 @@ namespace WinFormsApp2.classes
     public sealed class DeviceEnergyReportItem
     {
         public int DeviceId { get; init; }
+        internal int RoomId { get; init; }
         public string DeviceName { get; init; } = "";
         public string RoomName { get; init; } = "";
         public string DeviceType { get; init; } = "";
@@ -68,6 +71,7 @@ namespace WinFormsApp2.classes
         public DateTime GeneratedAt { get; init; }
         public string PeriodLabel { get; init; } = "";
         public string CurrencyCode { get; init; } = "USD";
+        public bool HasEnergySettings { get; init; }
         public decimal ElectricityRate { get; init; }
         public decimal Co2Factor { get; init; }
         public bool IsEcoModeEnabled { get; init; }
@@ -77,10 +81,15 @@ namespace WinFormsApp2.classes
         public decimal TotalCo2Kg { get; init; }
         public decimal ProjectedMonthlyEnergyKWh { get; init; }
         public decimal ProjectedMonthlyCost { get; init; }
-        public decimal EstimatedEcoSavingsCost { get; init; }
+        public bool HasRecordedEcoSavings { get; init; }
+        public decimal EcoSavingsKWh { get; init; }
+        public decimal EcoSavingsCost { get; init; }
+        public decimal EcoAvoidedCo2Kg => EcoSavingsKWh * Co2Factor;
+        public decimal? PreviousPeriodEnergyKWh { get; init; }
+        public DateTime? SolarReadingTime { get; init; }
         public decimal SolarGenerationKWh { get; init; }
         public decimal? BatteryPercentage { get; init; }
-        public decimal NetGridEnergyKWh { get; init; }
+        public decimal? NetGridEnergyKWh { get; init; }
         public string PeakHourSummary { get; init; } = "N/A";
         public string HighestConsumerName { get; init; } = "N/A";
         public TimeSpan ElapsedDuration { get; init; }
@@ -126,29 +135,43 @@ namespace WinFormsApp2.classes
             EnergyReportPeriod.Last7Days => "Last 7 Days",
             EnergyReportPeriod.Last30Days => "Last 30 Days",
             EnergyReportPeriod.Last6Months => "Last 6 Months",
+            EnergyReportPeriod.Today => "Today",
+            EnergyReportPeriod.Custom => "Custom date range",
             _ => "All Recorded Readings"
-        };
-
-        private static (DateTime? StartDate, int PeriodDays) GetPeriodWindow(EnergyReportPeriod period) => period switch
-        {
-            EnergyReportPeriod.Last7Days => (DateTime.Today.AddDays(-6), 7),
-            EnergyReportPeriod.Last30Days => (DateTime.Today.AddDays(-29), 30),
-            EnergyReportPeriod.Last6Months => (DateTime.Today.AddMonths(-6), 180),
-            _ => (null, 30)
         };
 
         public async Task<EnergyReportResult> GenerateReportAsync(
             int userId,
             EnergyReportPeriod period,
             IProgress<EnergyReportProgress>? progress,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            DateTime? customStart = null,
+            DateTime? customEnd = null)
         {
             if (userId <= 0)
                 throw new InvalidOperationException("Please log in to generate an energy report.");
 
+            DateTime today = DateTime.Today;
+            DateTime endDay = period == EnergyReportPeriod.Custom && customEnd.HasValue ? customEnd.Value.Date : today;
+            DateTime? startDate = period switch
+            {
+                EnergyReportPeriod.Today => today,
+                EnergyReportPeriod.Last7Days => today.AddDays(-6),
+                EnergyReportPeriod.Last30Days => today.AddDays(-29),
+                EnergyReportPeriod.Last6Months => today.AddMonths(-6),
+                EnergyReportPeriod.Custom => customStart?.Date,
+                _ => null
+            };
+            if (period == EnergyReportPeriod.Custom &&
+                (!startDate.HasValue || !customEnd.HasValue || startDate.Value > endDay || endDay > today))
+                throw new ArgumentException("Choose a start and end date in order, ending no later than today.");
+
+            DateTime endExclusive = endDay.AddDays(1);
+            int defaultDays = startDate.HasValue ? (endExclusive - startDate.Value).Days : 1;
+            string periodLabel = period == EnergyReportPeriod.Custom
+                ? $"{startDate:yyyy-MM-dd} to {endDay:yyyy-MM-dd}"
+                : GetPeriodLabel(period);
             var stopwatch = Stopwatch.StartNew();
-            string periodLabel = GetPeriodLabel(period);
-            var (startDate, defaultDays) = GetPeriodWindow(period);
 
             try
             {
@@ -167,10 +190,11 @@ namespace WinFormsApp2.classes
                     cancellationToken,
                     new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }).ConfigureAwait(false);
 
-                decimal electricityRate = 0.1364m;
-                decimal co2Factor = 0.40m;
-                string currencyCode = "USD";
+                decimal electricityRate = 0m;
+                decimal co2Factor = 0m;
+                string currencyCode = "";
                 bool isEcoModeEnabled = false;
+                bool hasEnergySettings = settingsTable.Rows.Count > 0;
 
                 if (settingsTable.Rows.Count > 0)
                 {
@@ -189,17 +213,22 @@ namespace WinFormsApp2.classes
                     "Reading latest solar generation and backup battery metrics..."));
 
                 using DataTable solarTable = await DatabaseHelper.ExecuteQueryAsync(
-                    @"SELECT TOP 1 SolarGenerationKWh, BatteryPercentage
+                    @"SELECT TOP 1 SolarGenerationKWh, BatteryPercentage, ReadingTime
                       FROM dbo.SolarBatteryReadings
-                      WHERE UserID = @UserID
+                      WHERE UserID = @UserID AND (@StartDate IS NULL OR ReadingTime >= @StartDate)
+                        AND ReadingTime < @EndExclusive
                       ORDER BY ReadingTime DESC, ReadingID DESC;",
                     cancellationToken,
-                    new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }).ConfigureAwait(false);
+                    new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
+                    new SqlParameter("@StartDate", SqlDbType.DateTime2) { Value = (object?)startDate ?? DBNull.Value },
+                    new SqlParameter("@EndExclusive", SqlDbType.DateTime2) { Value = endExclusive }).ConfigureAwait(false);
 
+                DateTime? solarReadingTime = null;
                 decimal solarGenerationKWh = 0m;
                 decimal? batteryPercentage = null;
                 if (solarTable.Rows.Count > 0)
                 {
+                    solarReadingTime = solarTable.Rows[0].Field<DateTime>("ReadingTime");
                     solarGenerationKWh = Convert.ToDecimal(solarTable.Rows[0]["SolarGenerationKWh"]);
                     batteryPercentage = Math.Clamp(Convert.ToDecimal(solarTable.Rows[0]["BatteryPercentage"]), 0m, 100m);
                 }
@@ -213,7 +242,7 @@ namespace WinFormsApp2.classes
 
                 // Stage 2: Load Devices & Energy Readings asynchronously
                 using DataTable devicesTable = await DatabaseHelper.ExecuteQueryAsync(
-                    @"SELECT D.DeviceID, D.DeviceName, D.DeviceType, D.IsOn, D.IsOnline, R.RoomName
+                    @"SELECT D.DeviceID, D.DeviceName, D.DeviceType, D.IsOn, D.IsOnline, R.RoomID, R.RoomName
                       FROM dbo.Devices D
                       INNER JOIN dbo.Rooms R ON D.RoomID = R.RoomID
                       WHERE R.UserID = @UserID
@@ -228,35 +257,45 @@ namespace WinFormsApp2.classes
                     "Loading Energy Readings",
                     $"Fetching recorded energy readings ({periodLabel}, includes simulated usage)..."));
 
-                string readingsSql = startDate.HasValue
-                    ? @"SELECT E.DeviceID, E.ReadingTime, E.EnergyKWh
-                        FROM dbo.EnergyReadings E
-                        INNER JOIN dbo.Devices D ON E.DeviceID = D.DeviceID
-                        INNER JOIN dbo.Rooms R ON D.RoomID = R.RoomID
-                        WHERE R.UserID = @UserID AND E.ReadingTime >= @StartDate
-                        ORDER BY E.ReadingTime ASC;"
-                    : @"SELECT E.DeviceID, E.ReadingTime, E.EnergyKWh
-                        FROM dbo.EnergyReadings E
-                        INNER JOIN dbo.Devices D ON E.DeviceID = D.DeviceID
-                        INNER JOIN dbo.Rooms R ON D.RoomID = R.RoomID
-                        WHERE R.UserID = @UserID
-                        ORDER BY E.ReadingTime ASC;";
-
-                SqlParameter[] readingParams = startDate.HasValue
-                    ? new[]
-                    {
-                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId },
-                        new SqlParameter("@StartDate", SqlDbType.DateTime2) { Value = startDate.Value }
-                    }
-                    : new[]
-                    {
-                        new SqlParameter("@UserID", SqlDbType.Int) { Value = userId }
-                    };
+                bool hasSavings = await EnergySettingsService.HasRecordedSavingsAsync(cancellationToken).ConfigureAwait(false);
+                string savingsColumn = hasSavings ? "E.EcoSavingsKWh" : "CAST(NULL AS decimal(16,8)) AS EcoSavingsKWh";
+                string readingsSql = $"""
+                    SELECT E.DeviceID, E.ReadingTime, E.EnergyKWh, {savingsColumn}
+                    FROM dbo.EnergyReadings E
+                    JOIN dbo.Devices D ON D.DeviceID = E.DeviceID
+                    JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                    WHERE R.UserID = @UserID AND (@StartDate IS NULL OR E.ReadingTime >= @StartDate)
+                        AND E.ReadingTime < @EndExclusive
+                    ORDER BY E.ReadingTime;
+                    """;
+                SqlParameter[] readingParams =
+                [
+                    new("@UserID", SqlDbType.Int) { Value = userId },
+                    new("@StartDate", SqlDbType.DateTime2) { Value = (object?)startDate ?? DBNull.Value },
+                    new("@EndExclusive", SqlDbType.DateTime2) { Value = endExclusive }
+                ];
 
                 using DataTable readingsTable = await DatabaseHelper.ExecuteQueryAsync(
                     readingsSql,
                     cancellationToken,
                     readingParams).ConfigureAwait(false);
+
+                decimal? previousPeriodEnergy = null;
+                if (startDate.HasValue)
+                {
+                    object? previous = await DatabaseHelper.ExecuteScalarAsync("""
+                        SELECT SUM(E.EnergyKWh) FROM dbo.EnergyReadings E
+                        JOIN dbo.Devices D ON D.DeviceID = E.DeviceID
+                        JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE R.UserID = @UserID AND E.ReadingTime >= @PreviousStart
+                            AND E.ReadingTime < @CurrentStart;
+                        """, cancellationToken,
+                        new SqlParameter("@UserID", userId),
+                        new SqlParameter("@PreviousStart", SqlDbType.DateTime2) { Value = startDate.Value.AddDays(-defaultDays) },
+                        new SqlParameter("@CurrentStart", SqlDbType.DateTime2) { Value = startDate.Value }).ConfigureAwait(false);
+                    if (previous is decimal value)
+                        previousPeriodEnergy = value;
+                }
 
                 // Stage 3-5: Offload CPU-bound statistical calculation & aggregation to a background thread via Task.Run()
                 EnergyReportResult result = await Task.Run(() =>
@@ -268,6 +307,8 @@ namespace WinFormsApp2.classes
                     var globalHourlyTotals = new decimal[24];
                     DateTime minReadingDate = DateTime.MaxValue;
                     DateTime maxReadingDate = DateTime.MinValue;
+                    decimal ecoSavingsKWh = 0m;
+                    bool hasRecordedSavings = false;
                     int totalReadings = readingsTable.Rows.Count;
                     int readingReportStep = Math.Max(1, totalReadings / 20);
 
@@ -289,6 +330,11 @@ namespace WinFormsApp2.classes
                             int devId = Convert.ToInt32(rRow["DeviceID"]);
                             DateTime readingTime = Convert.ToDateTime(rRow["ReadingTime"]);
                             decimal kwh = Convert.ToDecimal(rRow["EnergyKWh"]);
+                            if (rRow.Field<decimal?>("EcoSavingsKWh") is decimal saved)
+                            {
+                                ecoSavingsKWh += saved;
+                                hasRecordedSavings = true;
+                            }
 
                             if (!readingsByDevice.TryGetValue(devId, out var list))
                             {
@@ -383,6 +429,7 @@ namespace WinFormsApp2.classes
                         deviceItems.Add(new DeviceEnergyReportItem
                         {
                             DeviceId = devId,
+                            RoomId = dRow.Field<int>("RoomID"),
                             DeviceName = devName,
                             RoomName = roomName,
                             DeviceType = devType,
@@ -426,13 +473,13 @@ namespace WinFormsApp2.classes
                         .ToList();
 
                     var roomItems = sortedDevices
-                        .GroupBy(d => d.RoomName, StringComparer.OrdinalIgnoreCase)
+                        .GroupBy(d => d.RoomId)
                         .Select(g =>
                         {
                             decimal roomEnergy = g.Sum(x => x.TotalEnergyKWh);
                             return new RoomEnergyReportItem
                             {
-                                RoomName = g.Key,
+                                RoomName = g.First().RoomName,
                                 DeviceCount = g.Count(),
                                 TotalEnergyKWh = roomEnergy,
                                 EstimatedCost = roomEnergy * electricityRate,
@@ -469,9 +516,8 @@ namespace WinFormsApp2.classes
                     decimal totalCo2 = grandTotalEnergy * co2Factor;
                     decimal projectedMonthlyEnergy = (grandTotalEnergy / observedDays) * 30m;
                     decimal projectedMonthlyCost = projectedMonthlyEnergy * electricityRate;
-                    decimal ecoSavingsRate = isEcoModeEnabled ? 0.08m : 0.14m;
-                    decimal estimatedEcoSavings = projectedMonthlyCost * ecoSavingsRate;
-                    decimal netGridEnergy = Math.Max(0m, grandTotalEnergy - solarGenerationKWh);
+                    decimal ecoSavingsCost = ecoSavingsKWh * electricityRate;
+
 
                     string highestConsumer = sortedDevices.Count > 0 && sortedDevices[0].TotalEnergyKWh > 0m
                         ? $"{sortedDevices[0].DeviceName} ({sortedDevices[0].SharePercentage:0.0}%)"
@@ -499,17 +545,21 @@ namespace WinFormsApp2.classes
                             insights.Add($"Highest-usage room: {topRoom.RoomName} ({topRoom.TotalEnergyKWh:0.00##} kWh · {topRoom.EstimatedCost:F2} {currencyCode}).");
                         }
 
-                        insights.Add(isEcoModeEnabled
-                            ? $"Eco Mode is ACTIVE — projected additional optimization savings: ~{estimatedEcoSavings:F2} {currencyCode}/month."
-                            : $"Eco Mode is OFF — enabling Eco Mode could save ~{estimatedEcoSavings:F2} {currencyCode}/month on projected bills.");
+                        insights.Add($"Eco Mode is {(isEcoModeEnabled ? "on" : "off")}. " +
+                            (hasRecordedSavings
+                                ? $"Savings recorded for this period: {ecoSavingsKWh:0.0000} kWh."
+                                : "No historical Eco savings were recorded for this period."));
 
-                        if (solarGenerationKWh > 0m)
-                        {
-                            insights.Add($"Solar generation ({solarGenerationKWh:F1} kWh) brings net grid draw down to {netGridEnergy:0.00##} kWh.");
-                        }
+                        if (solarReadingTime.HasValue)
+                            insights.Add($"Latest stored solar reading in this period: {solarGenerationKWh:0.00##} kWh " +
+                                $"at {solarReadingTime:g}. Grid and battery supply are unmetered.");
 
                         insights.Add("Data source note: Recorded readings include simulated device estimates rather than physical hardware meter measurements.");
                     }
+
+                    if (previousPeriodEnergy is decimal previousEnergy)
+                        insights.Add($"Previous equivalent period: {previousEnergy:0.00##} kWh · " +
+                            $"change: {grandTotalEnergy - previousEnergy:+0.00##;-0.00##;0} kWh.");
 
                     cancellationToken.ThrowIfCancellationRequested();
                     stopwatch.Stop();
@@ -527,6 +577,7 @@ namespace WinFormsApp2.classes
                         GeneratedAt = DateTime.Now,
                         PeriodLabel = periodLabel,
                         CurrencyCode = currencyCode,
+                        HasEnergySettings = hasEnergySettings,
                         ElectricityRate = electricityRate,
                         Co2Factor = co2Factor,
                         IsEcoModeEnabled = isEcoModeEnabled,
@@ -536,10 +587,13 @@ namespace WinFormsApp2.classes
                         TotalCo2Kg = totalCo2,
                         ProjectedMonthlyEnergyKWh = projectedMonthlyEnergy,
                         ProjectedMonthlyCost = projectedMonthlyCost,
-                        EstimatedEcoSavingsCost = estimatedEcoSavings,
+                        HasRecordedEcoSavings = hasRecordedSavings,
+                        EcoSavingsKWh = ecoSavingsKWh,
+                        EcoSavingsCost = ecoSavingsCost,
                         SolarGenerationKWh = solarGenerationKWh,
                         BatteryPercentage = batteryPercentage,
-                        NetGridEnergyKWh = netGridEnergy,
+                        SolarReadingTime = solarReadingTime,
+                        PreviousPeriodEnergyKWh = previousPeriodEnergy,
                         PeakHourSummary = peakSummary,
                         HighestConsumerName = highestConsumer,
                         ElapsedDuration = stopwatch.Elapsed,
@@ -606,16 +660,27 @@ namespace WinFormsApp2.classes
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var sb = new StringBuilder();
+                string Estimate(decimal number) => report.HasEnergySettings
+                    ? number.ToString("0.00", CultureInfo.InvariantCulture) : "Unavailable";
                 sb.AppendLine("SmartHome Energy Consumption Report");
                 AppendCsvRow(sb, "Generated At", report.GeneratedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
                 AppendCsvRow(sb, "Period", report.PeriodLabel);
                 AppendCsvRow(sb, "Data Source", "Recorded database readings (includes simulated device usage)");
                 AppendCsvRow(sb, "Total Energy (kWh)", report.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture));
-                AppendCsvRow(sb, $"Total Cost ({report.CurrencyCode})", report.TotalCost.ToString("0.00", CultureInfo.InvariantCulture));
-                AppendCsvRow(sb, "CO2 Emissions (kg)", report.TotalCo2Kg.ToString("0.00", CultureInfo.InvariantCulture));
-                AppendCsvRow(sb, $"Projected 30-Day Cost ({report.CurrencyCode})", report.ProjectedMonthlyCost.ToString("0.00", CultureInfo.InvariantCulture));
+                AppendCsvRow(sb, $"Total Cost ({report.CurrencyCode})", Estimate(report.TotalCost));
+                AppendCsvRow(sb, "CO2 Emissions (kg)", Estimate(report.TotalCo2Kg));
+                AppendCsvRow(sb, $"Projected 30-Day Cost ({report.CurrencyCode})", Estimate(report.ProjectedMonthlyCost));
                 AppendCsvRow(sb, "Peak Demand", report.PeakHourSummary);
+                AppendCsvRow(sb, "Eco Savings (kWh)", report.HasRecordedEcoSavings ? report.EcoSavingsKWh.ToString("0.0000", CultureInfo.InvariantCulture) : "Not recorded");
+                AppendCsvRow(sb, $"Eco Savings ({report.CurrencyCode})", report.HasRecordedEcoSavings ? Estimate(report.EcoSavingsCost) : "Not recorded");
                 sb.AppendLine();
+                if (report.PreviousPeriodEnergyKWh is decimal previous)
+                    AppendCsvRow(sb, "Previous equivalent period (kWh)", previous.ToString("0.0000", CultureInfo.InvariantCulture));
+                if (report.SolarReadingTime.HasValue)
+                    AppendCsvRow(sb, "Latest solar reading in period (kWh)",
+                        report.SolarGenerationKWh.ToString("0.0000", CultureInfo.InvariantCulture));
+                if (report.HasRecordedEcoSavings)
+                    AppendCsvRow(sb, "Estimated avoided CO2 (kg)", Estimate(report.EcoAvoidedCo2Kg));
                 sb.AppendLine("Device,Room,Type,Status,Readings,Total kWh,Avg Daily kWh,Estimated Cost,CO2 (kg),Share %,Peak Hour,Efficiency");
 
                 foreach (var item in report.Devices)
@@ -630,11 +695,20 @@ namespace WinFormsApp2.classes
                         item.ReadingsCount.ToString(CultureInfo.InvariantCulture),
                         item.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture),
                         item.AverageDailyKWh.ToString("0.0000", CultureInfo.InvariantCulture),
-                        item.EstimatedCost.ToString("0.00", CultureInfo.InvariantCulture),
-                        item.Co2EmissionsKg.ToString("0.00", CultureInfo.InvariantCulture),
+                        Estimate(item.EstimatedCost),
+                        Estimate(item.Co2EmissionsKg),
                         item.SharePercentage.ToString("0.0", CultureInfo.InvariantCulture),
                         item.PeakHourLabel,
                         item.EfficiencyRating);
+                }
+
+                sb.AppendLine();
+                sb.AppendLine("Room,Devices,Total kWh,Estimated Cost");
+                foreach (var room in report.Rooms)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    AppendCsvRow(sb, room.RoomName, room.DeviceCount.ToString(CultureInfo.InvariantCulture),
+                        room.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture), Estimate(room.EstimatedCost));
                 }
 
                 return sb.ToString();

@@ -133,6 +133,7 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 | Database installation and interactive GUI checks | Unverified in this review. The walkthrough below lists expected observations. |
 
 - Device activity, sensor events, and energy readings are simulated. Device controls operate on application state stored in SQL.
+- Existing databases need [33_NotificationDeletion.sql](Database/33_NotificationDeletion.sql). Run it with `SmartHomeDB` selected before deploying the updated client. Fresh installs include it in the complete script. For isolated runs, set `SYNCSPHERE_CLIENT_CONNECTION_STRING` and `SYNCSPHERE_SERVER_CONNECTION_STRING` to the same test database.
 - LocalDB is a runtime dependency even when the TCP server is offline. Local login and supported local features can operate with the server stopped if LocalDB is available.
 - The TCP protocol uses plaintext, with authentication restricted to loopback. The listener binds on all IPv4 interfaces, and basic transport messages and console broadcasts can involve unauthenticated connections.
 - The energy simulator is created per client process. Use a single signed-in instance when showing energy accumulation for an account.
@@ -146,3 +147,11 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 5. On Home, start an asynchronous refresh and show its progress or cancel while it is active. In Automation, create or enable a suitable routine or rule if needed, run enabled work from the monitor, and show the worker status and activity log. Use **Cancel** or **Stop** while work is active.
 6. With one client signed in, open Energy and generate a report for a date range with readings. Show progress and export the completed report to CSV.
 7. Stop the server and observe the client connection status. Start it again and reconnect through **Network Connection** to demonstrate reauthentication.
+
+### Eco Mode simulation
+
+Eco Mode works with either existing Energy Readings schema. Current wattage and savings are calculated live. If the database already has the optional Eco savings column, new readings also track historical savings for reports and CSV exports. Databases without that column continue to record actual consumption and report historical savings as not recorded.
+
+Eco Mode retains 80% of normal active AC power, 85% of brightness-adjusted lighting power, 75% of TV power, and 70% of computer power. These are simulation assumptions. Override the factors with `SYNCSPHERE_ECO_AC_FACTOR`, `SYNCSPHERE_ECO_LIGHTING_FACTOR`, `SYNCSPHERE_ECO_TV_FACTOR`, and `SYNCSPHERE_ECO_COMPUTER_FACTOR`. Use decimal values from 0.50 to 1.00, with the same values on clients sharing a database. Changes take effect after restarting the client. Savings accumulate only on newly recorded readings.
+
+Energy cards and reports identify tariff and CO₂ estimates as unavailable until the account has EnergySettings. The existing database defaults provision a tariff and factor if Eco Mode is the first setting saved. The current model uses a flat tariff and the configured kg CO₂/kWh. For battery runtime at the current modeled load, optionally configure usable capacity with `SYNCSPHERE_BATTERY_USABLE_KWH`; otherwise the page displays the latest stored runtime estimate. The schema does not capture battery capacity, charging state, energy routing, or solar measurement provenance. Solar and weather values are stored observations/forecasts; no live provider or automatic device action is implied. AC devices use baseline active power because the project does not persist a device operating setpoint or compressor duty cycle.

@@ -191,6 +191,7 @@ namespace WinFormsApp2.Forms
 
                 try
                 {
+                    await ThemeManager.RestoreAsync(UserSession.UserID, loginCancellation.Token);
                     var network = NetworkManager.Instance;
                     try
                     {
@@ -222,6 +223,7 @@ namespace WinFormsApp2.Forms
                 {
                     await NetworkManager.Instance.DisconnectAsync();
                     UserSession.Logout();
+                    ThemeManager.Reset();
 
                     if (!IsDisposed)
                         Show();

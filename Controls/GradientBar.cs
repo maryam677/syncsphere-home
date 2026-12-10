@@ -176,7 +176,7 @@ namespace WinFormsApp2.Controls
             int x = bar.Left + (int)(bar.Width * markerPosition);
             int size = Height - 2;
             using (SolidBrush fill = new SolidBrush(PickedColor))
-            using (Pen ring = new Pen(Color.White, 2.5f))
+            using (Pen ring = new Pen(ThemeManager.Accent(Color.White), 2.5f))
             {
                 g.FillEllipse(fill, x - size / 2, 1, size - 1, size - 1);
                 g.DrawEllipse(ring, x - size / 2, 1, size - 1, size - 1);

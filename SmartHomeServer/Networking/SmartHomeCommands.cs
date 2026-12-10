@@ -52,6 +52,10 @@ internal sealed class SmartHomeCommands(string connectionString)
     public Task<DomainResult> ExecuteAsync(int userId, string type, string requestId, JsonElement request,
         CancellationToken token) => type switch
     {
+        "ENERGY_SETTINGS_CHANGED" => Task.FromResult(new DomainResult(
+            "Energy settings refresh sent.", new { type = "ENERGY_SETTINGS_CHANGED", requestId })),
+        "NOTIFICATIONS_CHANGED" => Task.FromResult(new DomainResult(
+            "Notification refresh sent.", new { type = "NOTIFICATIONS_CHANGED", requestId })),
         "LIGHTING_CONTROL" => LightingAsync(userId, requestId, request, token),
         "DEVICE_CONTROL" or "DEVICE_UPDATE" => DeviceAsync(userId, type, requestId, request, token),
         "SECURITY_ALERT" or "SECURITY_EVENT" => SecurityAsync(userId, requestId, request, token),
@@ -112,9 +116,26 @@ internal sealed class SmartHomeCommands(string connectionString)
 
         string message = result.Changed == 0 ? "The selected lights already have these settings." :
             $"Updated {result.Changed} light(s).";
-        bool notificationSaved = result.Changed > 0 && action is LightingAction.Power or LightingAction.Night or LightingAction.Relax &&
-            await AddNotificationAsync(connection, transaction, userId, "Lighting", "Lighting updated", message, token)
-                .ConfigureAwait(false);
+        bool notificationSaved = false;
+        if (result.Changed > 0 && action is LightingAction.Power or LightingAction.Night or LightingAction.Relax)
+        {
+            string notificationMessage = message;
+            if (change.DeviceId is int deviceId)
+            {
+                using var nameQuery = new SqlCommand("""
+                    SELECT D.DeviceName FROM dbo.Devices D JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                    WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+                    """, connection, transaction);
+                Add(nameQuery, "@DeviceID", SqlDbType.Int, deviceId);
+                Add(nameQuery, "@UserID", SqlDbType.Int, userId);
+                if (await nameQuery.ExecuteScalarAsync(token).ConfigureAwait(false) is string deviceName &&
+                    !string.IsNullOrWhiteSpace(deviceName))
+                    notificationMessage = $"{deviceName}: {message}";
+            }
+
+            notificationSaved = await AddNotificationAsync(connection, transaction, userId,
+                "Lighting", "Lighting updated", notificationMessage, token).ConfigureAwait(false);
+        }
         await transaction.CommitAsync(token).ConfigureAwait(false);
         return new DomainResult(message, new
         {

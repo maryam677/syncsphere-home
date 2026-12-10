@@ -432,8 +432,8 @@ namespace WinFormsApp2.UserControls
             {
                 Size = pnlCamera.Size,
                 Font = pnlCamera.Font,
-                ForeColor = ForeColor,
-                BackColor = pnlCamera.BackColor,
+                ForeColor = ThemeManager.OriginalForeground(this),
+                BackColor = ThemeManager.OriginalBackground(pnlCamera),
                 Tag = device,
                 Padding = new Padding(Px(16))
             };
@@ -482,7 +482,7 @@ namespace WinFormsApp2.UserControls
                 Anchor = AnchorStyles.Left,
                 Margin = Padding.Empty,
                 Padding = new Padding(4, 0, 4, 0),
-                ForeColor = device.IsOnline ? lblCameraStatus.ForeColor : lblOffline.ForeColor,
+                ForeColor = ThemeManager.OriginalForeground(device.IsOnline ? lblCameraStatus : lblOffline),
                 BackColor = device.IsOnline ? Color.FromArgb(25, 61, 55) : Color.FromArgb(69, 38, 54)
             };
             info.Controls.Add(status, 0, 3);
@@ -516,7 +516,7 @@ namespace WinFormsApp2.UserControls
             if (previous.IsOnline != device.IsOnline)
             {
                 card.Status.Text = device.IsOnline ? "\u25CF Online" : "\u25CF Offline";
-                card.Status.ForeColor = device.IsOnline ? lblCameraStatus.ForeColor : lblOffline.ForeColor;
+                card.Status.ForeColor = ThemeManager.OriginalForeground(device.IsOnline ? lblCameraStatus : lblOffline);
                 card.Status.BackColor = device.IsOnline ? Color.FromArgb(25, 61, 55) : Color.FromArgb(69, 38, 54);
             }
         }
@@ -558,8 +558,8 @@ namespace WinFormsApp2.UserControls
                 TabIndex = tabIndex,
                 Text = template.Text,
                 Font = template.Font,
-                BackColor = template.BackColor,
-                ForeColor = template.ForeColor,
+                BackColor = ThemeManager.OriginalBackground(template),
+                ForeColor = ThemeManager.OriginalForeground(template),
                 Cursor = Cursors.Hand,
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false
@@ -573,7 +573,7 @@ namespace WinFormsApp2.UserControls
         private static void StylePanel(Panel panel, int radius)
         {
             Color start = panel.BackColor;
-            Color end = Color.FromArgb(start.R + 4, start.G - 6, start.B + 5);
+            Color end = Color.FromArgb(Math.Min(start.R + 4, 255), Math.Max(start.G - 6, 0), Math.Min(start.B + 5, 255));
             panel.BackColor = Color.Transparent;
             panel.SizeChanged += (_, _) => panel.Invalidate();
             panel.Paint += (_, e) =>
@@ -585,8 +585,9 @@ namespace WinFormsApp2.UserControls
                 var state = e.Graphics.Save();
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using GraphicsPath path = RoundedUIHelper.CreatePath(bounds, RoundedUIHelper.ScaleRadius(panel, radius));
-                using var fill = new LinearGradientBrush(bounds, start, end, LinearGradientMode.ForwardDiagonal);
-                using var border = new Pen(Color.FromArgb(84, 68, 132));
+                using var fill = new LinearGradientBrush(bounds, ThemeManager.Surface(start), ThemeManager.Surface(end),
+                    LinearGradientMode.ForwardDiagonal);
+                using var border = new Pen(ThemeManager.Line(Color.FromArgb(84, 68, 132)));
                 e.Graphics.FillPath(fill, path);
                 e.Graphics.DrawPath(border, path);
                 e.Graphics.Restore(state);

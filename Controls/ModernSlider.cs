@@ -161,7 +161,7 @@ namespace WinFormsApp2.Controls
 
             // 1. Draw base unfilled track
             using (GraphicsPath trackPath = RoundedPanel.GetRoundedRectPath(trackRect, trackHeight / 2))
-            using (SolidBrush trackBrush = new SolidBrush(trackColor))
+            using (SolidBrush trackBrush = new SolidBrush(ThemeManager.Line(trackColor)))
             {
                 g.FillPath(trackBrush, trackPath);
             }
@@ -176,7 +176,7 @@ namespace WinFormsApp2.Controls
             {
                 Rectangle fillRect = new Rectangle(trackRect.X, trackRect.Y, fillWidth, trackHeight);
                 using (GraphicsPath fillPath = RoundedPanel.GetRoundedRectPath(fillRect, trackHeight / 2))
-                using (SolidBrush fillBrush = new SolidBrush(fillColor))
+                using (SolidBrush fillBrush = new SolidBrush(ThemeManager.Accent(fillColor)))
                 {
                     g.FillPath(fillBrush, fillPath);
                 }

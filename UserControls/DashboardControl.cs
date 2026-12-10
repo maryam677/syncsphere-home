@@ -519,7 +519,7 @@ namespace Smarthome_.net9
             button.FlatAppearance.MouseDownBackColor = Color.FromArgb(139, 92, 246);
 
             var row = new DeviceRow(id, labels, button);
-            button.Click += (_, _) => ToggleDashboardDevice(row.Id, row.IsOn);
+            button.Click += (_, _) => ToggleDashboardDevice(row.Id, row.IsOn, row.Labels[0].Text);
             return row;
         }
 
@@ -567,7 +567,8 @@ namespace Smarthome_.net9
 
         private async void ToggleDashboardDevice(
             int deviceID,
-            bool currentStatus)
+            bool currentStatus,
+            string deviceName)
         {
             if (!UserSession.IsLoggedIn)
             {
@@ -615,8 +616,10 @@ namespace Smarthome_.net9
                 );
                     if (rows == 0)
                         throw new InvalidOperationException("The device status changed or the device is unavailable.");
-                    NotificationService.CreateNotification(userId, newStatus ? "Device Turned On" : "Device Turned Off",
-                        $"Device was turned {(newStatus ? "ON" : "OFF")}.", "Device");
+                    string name = string.IsNullOrWhiteSpace(deviceName) ? "Device" : deviceName;
+                    await Task.Run(() => NotificationService.CreateNotification(userId,
+                        newStatus ? "Device Turned On" : "Device Turned Off",
+                        $"{name} was turned {(newStatus ? "ON" : "OFF")}.", "Device"));
                 }
 
                 if (!IsDisposed && userId == UserSession.UserID)
@@ -804,6 +807,8 @@ namespace Smarthome_.net9
                 if (IsDisposed || Disposing || userId != UserSession.UserID)
                     return;
 
+                decimal currentDemand = await EnergyPowerModel.ReadDemandAsync(userId, cancellationToken)
+                    .ConfigureAwait(false);
                 var nextValues = new float[12];
 
                 DateTime today = DateTime.Today;
@@ -854,8 +859,10 @@ namespace Smarthome_.net9
 
                 SafeDashboardInvoke(() =>
                 {
+                    if (userId != UserSession.UserID)
+                        return;
                     SetText(lblCLOCK, $"{todayEnergy:0.00##} kWh");
-                    SetText(lblenergy, "Today's Energy · Includes simulated usage");
+                    SetText(lblenergy, $"Today's Energy · {currentDemand:0.##} W now (simulated)");
 
                     if (hasToday &&
                         hasYesterday &&
@@ -1021,7 +1028,7 @@ namespace Smarthome_.net9
             );
 
             using var pen = new Pen(
-                Color.FromArgb(167, 139, 250),
+                ThemeManager.Accent(Color.FromArgb(167, 139, 250)),
                 2.5f
             );
 
@@ -1029,8 +1036,9 @@ namespace Smarthome_.net9
 
             PointF last = pts[pts.Length - 1];
 
+            using var pointBrush = new SolidBrush(ThemeManager.Accent(Color.White));
             g.FillEllipse(
-                Brushes.White,
+                pointBrush,
                 last.X - 4,
                 last.Y - 4,
                 8,
@@ -1071,7 +1079,7 @@ namespace Smarthome_.net9
                 : 0f;
 
             using var track = new Pen(
-                Color.FromArgb(45, 40, 100),
+                ThemeManager.Line(Color.FromArgb(45, 40, 100)),
                 9
             )
             {
@@ -1080,7 +1088,7 @@ namespace Smarthome_.net9
             };
 
             using var value = new Pen(
-                Color.FromArgb(139, 92, 246),
+                ThemeManager.Accent(Color.FromArgb(139, 92, 246)),
                 9
             )
             {
@@ -1114,10 +1122,11 @@ namespace Smarthome_.net9
                 ? $"{temperature:0.#}°C"
                 : "N/A";
 
+            using var temperatureBrush = new SolidBrush(ThemeManager.Text(Color.White, climatePanel.BackColor));
             g.DrawString(
                 temperatureText,
                 f1,
-                Brushes.White,
+                temperatureBrush,
                 cx,
                 cy,
                 center
@@ -1134,10 +1143,11 @@ namespace Smarthome_.net9
                     : "Sensor reading"
                 : "No climate data";
 
+            using var readingBrush = new SolidBrush(ThemeManager.Text(Color.Silver, climatePanel.BackColor));
             g.DrawString(
                 readingText,
                 f2,
-                Brushes.Silver,
+                readingBrush,
                 cx,
                 rect.Bottom + 8,
                 center

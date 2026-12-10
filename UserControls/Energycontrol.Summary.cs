@@ -99,38 +99,17 @@ namespace SmartHome
                     : Convert.ToDecimal(
                         row["LastMonthEnergy"]);
 
-                // Display monthly energy
-
-                lblThisMonthEnergy.Text =
-                    thisMonth.HasValue
-                    ? $"{thisMonth.Value:0.00##} kWh"
-                    : "N/A";
-
-                lblLastMonthEnergy.Text =
-                    lastMonth.HasValue
-                    ? $"{lastMonth.Value:0.00##} kWh"
-                    : "N/A";
-
-                // Validate comparison
-
-                if (!thisMonth.HasValue ||
-                    !lastMonth.HasValue ||
-                    lastMonth.Value == 0)
-                {
-                    lblEnergyChange.Text = "N/A";
-                    lblEnergyChange.ForeColor = Color.Silver;
-
-                    return;
-                }
-
-                // Calculate percentage change
-
-                decimal change =
-                    ((thisMonth.Value - lastMonth.Value)
-                    / lastMonth.Value) * 100;
-
-                lblEnergyChange.Text =
-                    change.ToString("+0.0;-0.0;0.0") + "%";
+                decimal current = thisMonth ?? 0m;
+                decimal previous = lastMonth ?? 0m;
+                lblThisMonthEnergy.Text = $"{current:0.00##} kWh";
+                lblLastMonthEnergy.Text = $"{previous:0.00##} kWh";
+                decimal difference = current - previous;
+                lblchange.Text = $"{difference:+0.####;-0.####;0} kWh";
+                decimal? percent = previous == 0 ? null : difference / previous * 100;
+                lblEnergyChange.Text = percent.HasValue ? $"{percent:+0.0;-0.0;0.0}%" : difference == 0 ? "0 kWh" : "↑ New";
+                ecoInfo.SetToolTip(lblEnergyChange, $"Change: {difference:+0.00##;-0.00##;0} kWh" +
+                    (percent.HasValue ? $" ({percent:+0.0;-0.0;0.0}%)" : " · No previous-month baseline"));
+                decimal change = difference;
 
                 // Change color according to consumption
 
@@ -169,6 +148,7 @@ namespace SmartHome
             lblThisMonthEnergy.Text = "N/A";
             lblLastMonthEnergy.Text = "N/A";
             lblEnergyChange.Text = "N/A";
+            lblchange.Text = "Change";
 
             lblEnergyChange.ForeColor = Color.Silver;
         }

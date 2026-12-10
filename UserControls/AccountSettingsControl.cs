@@ -37,13 +37,7 @@ namespace WinFormsApp2.UserControls
             cmbTheme.Items.Clear();
             cmbTheme.Items.AddRange(new object[]
             {
-                "System Default", "Dark", "Light"
-            });
-
-            cmbLanguage.Items.Clear();
-            cmbLanguage.Items.AddRange(new object[]
-            {
-                "English", "Arabic"
+                ThemeManager.SystemDefault, ThemeManager.Dark, ThemeManager.Light
             });
 
             chk2FA.Enabled = false;
@@ -57,8 +51,7 @@ namespace WinFormsApp2.UserControls
             chkDeviceNotifications.CheckedChanged += SettingsChanged;
             chkAutomationUpdates.CheckedChanged += SettingsChanged;
 
-            cmbTheme.SelectedIndexChanged += SettingsChanged;
-            cmbLanguage.SelectedIndexChanged += SettingsChanged;
+            cmbTheme.SelectedIndexChanged += ThemeChanged;
         }
 
         private void ArrangeSettings()
@@ -76,7 +69,7 @@ namespace WinFormsApp2.UserControls
                 AutoScrollMinSize = new Size(width + 2 * inset, 0);
                 pnlPersonalSettings.Width = pnlSecuritySettings.Width = pnlNotificationSettings.Width =
                     pnlAppearanceSettings.Width = width;
-                txtEmail.Left = lblEmail.Left = cmbLanguage.Left = lblLanguage.Left = rightColumn;
+                txtEmail.Left = lblEmail.Left = rightColumn;
                 txtName.Width = txtEmail.Width = columnWidth;
                 btnEditInformation.Left = width - inset - btnEditInformation.Width;
                 btnChangePassword.Left = width - inset - btnChangePassword.Width;
@@ -112,9 +105,7 @@ namespace WinFormsApp2.UserControls
                              S.TwoFactorEnabled,
                              S.SecurityAlerts,
                              S.DeviceNotifications,
-                             S.AutomationUpdates,
-                             S.Theme,
-                             S.Language
+                             S.AutomationUpdates
                       FROM dbo.Users U
                       INNER JOIN dbo.UserSettings S
                           ON U.UserID = S.UserID
@@ -151,16 +142,7 @@ namespace WinFormsApp2.UserControls
                     Convert.ToBoolean(row["AutomationUpdates"]);
 
                 cmbTheme.SelectedItem =
-                    row["Theme"].ToString()?.Trim();
-
-                cmbLanguage.SelectedItem =
-                    row["Language"].ToString()?.Trim();
-
-                if (cmbTheme.SelectedIndex == -1)
-                    cmbTheme.SelectedItem = "Dark";
-
-                if (cmbLanguage.SelectedIndex == -1)
-                    cmbLanguage.SelectedItem = "English";
+                    ThemeManager.Preference;
 
                 settingsLoaded = true;
             }
@@ -190,6 +172,29 @@ namespace WinFormsApp2.UserControls
             btnEditInformation.Enabled = settingsLoaded;
         }
 
+        private async void ThemeChanged(object? sender, EventArgs e)
+        {
+            int userId = UserSession.UserID;
+            if (isLoading || !settingsLoaded || userId <= 0 || cmbTheme.SelectedItem is not string selected)
+                return;
+
+            try
+            {
+                await ThemeManager.SaveAsync(userId, selected);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || Disposing || userId != UserSession.UserID)
+                    return;
+
+                isLoading = true;
+                try { cmbTheme.SelectedItem = ThemeManager.Preference; }
+                finally { isLoading = false; }
+                MessageBox.Show(this, "Unable to save the theme: " + ex.Message,
+                    "Appearance Preferences", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void SettingsChanged(object sender, EventArgs e)
         {
             if (isLoading || !settingsLoaded ||
@@ -208,8 +213,6 @@ namespace WinFormsApp2.UserControls
                       SET SecurityAlerts = @SecurityAlerts,
                           DeviceNotifications = @DeviceNotifications,
                           AutomationUpdates = @AutomationUpdates,
-                          Theme = @Theme,
-                          Language = @Language,
                           UpdatedAt = SYSDATETIME()
                       WHERE UserID = @UserID",
 
@@ -224,14 +227,6 @@ namespace WinFormsApp2.UserControls
                     new SqlParameter(
                         "@AutomationUpdates",
                         chkAutomationUpdates.Checked),
-
-                    new SqlParameter(
-                        "@Theme",
-                        cmbTheme.SelectedItem?.ToString() ?? "Dark"),
-
-                    new SqlParameter(
-                        "@Language",
-                        cmbLanguage.SelectedItem?.ToString() ?? "English"),
 
                     new SqlParameter(
                         "@UserID", UserSession.UserID)

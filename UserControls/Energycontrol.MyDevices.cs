@@ -10,62 +10,62 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private int deviceListLoadVersion;
 
         // ==========================================
         // LOAD MY DEVICES
         // ==========================================
 
-        private async Task LoadMyDevicesAsync()
+        private readonly HashSet<int> devicePowerPending = [];
+        private bool openingEnergyDevice;
+
+        private async void OpenEnergyAddDevice(object? sender, EventArgs e)
+        {
+            int userId = UserSession.UserID;
+            if (openingEnergyDevice || userId <= 0 || EnergyDataUnavailable)
+                return;
+
+            openingEnergyDevice = true;
+            try
+            {
+                using DataTable rows = await DatabaseHelper.ExecuteQueryAsync("""
+                    SELECT RoomID, RoomName FROM dbo.Rooms WHERE UserID = @UserID ORDER BY RoomName, RoomID;
+                    """, energyDataToken, new SqlParameter("@UserID", userId));
+                if (EnergyDataUnavailable || userId != UserSession.UserID)
+                    return;
+
+                var rooms = rows.Rows.Cast<DataRow>().Select(row => new DeviceRoom(
+                    row.Field<int>("RoomID"), row.Field<string>("RoomName")!)).ToArray();
+                if (rooms.Length == 0)
+                {
+                    MessageBox.Show(this, "Create a room before adding a device.", "Add Device");
+                    return;
+                }
+
+                using var dialog = new WinFormsApp2.Popups.AddDeviceForm(rooms);
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    await Task.WhenAll(LoadEcoModeAsync(), LoadEnergyOverviewAsync());
+            }
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                ReportEnergyReadError("Unable to open Add Device: " + ex.Message);
+            }
+            finally
+            {
+                openingEnergyDevice = false;
+            }
+        }
+
+        private void RenderMyDevices(DataRow[] devices)
         {
             if (EnergyDataUnavailable)
                 return;
 
-            int version = ++deviceListLoadVersion;
             bool layoutSuspended = false;
+            Point offset = pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll)
+                ?.AutoScrollPosition ?? Point.Empty;
             try
             {
-                using DataTable? dt = !UserSession.IsLoggedIn ? null :
-                    await DatabaseHelper.ExecuteQueryAsync(
-
-                    @"SELECT
-                        D.DeviceID,
-                        D.DeviceName,
-                        R.RoomName,
-                        COALESCE(
-                            SUM(E.EnergyKWh), 0
-                        ) AS TotalEnergy,
-                        D.IsOn,
-                        D.IsOnline
-
-                      FROM dbo.Devices D
-
-                      INNER JOIN dbo.Rooms R
-                          ON D.RoomID = R.RoomID
-
-                      LEFT JOIN dbo.EnergyReadings E
-                          ON D.DeviceID = E.DeviceID
-
-                      WHERE R.UserID = @UserID
-
-                      GROUP BY
-                          D.DeviceID,
-                          D.DeviceName,
-                          R.RoomName,
-                          D.IsOn,
-                          D.IsOnline
-
-                      ORDER BY D.DeviceID",
-
-                    energyDataToken, new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                if (EnergyDataUnavailable || version != deviceListLoadVersion)
-                    return;
-
                 pnlmydev.SuspendLayout();
                 layoutSuspended = true;
                 // Remove old static controls
@@ -129,18 +129,10 @@ namespace SmartHome
                 addButton.FlatAppearance.BorderColor =
                     Color.White;
 
-                addButton.Click += (s, e) =>
-                {
-                    if (FindForm() is WinFormsApp2.main parent)
-                    {
-                        parent.OpenDevicesPage();
-                    }
-                };
+                addButton.Click += OpenEnergyAddDevice;
 
                 pnlmydev.Controls.Add(addButton);
 
-                if (dt == null)
-                    return;
 
                 // ==================================
                 // LOAD DEVICES FROM DATABASE
@@ -152,7 +144,7 @@ namespace SmartHome
 
                 int connected = 0;
 
-                foreach (DataRow row in dt.Rows)
+                foreach (DataRow row in devices)
                 {
                     if (Convert.ToBoolean(row["IsOnline"]))
                     {
@@ -284,7 +276,7 @@ namespace SmartHome
                 {
                     "Devices",
                     "Room",
-                    "Energy",
+                    "Energy / Power",
                     "Status"
                 };
 
@@ -305,7 +297,7 @@ namespace SmartHome
                 // CREATE DEVICE ROWS
                 // ==================================
 
-                foreach (DataRow row in dt.Rows)
+                foreach (DataRow row in devices)
                 {
                     int deviceID =
                         Convert.ToInt32(row["DeviceID"]);
@@ -386,17 +378,14 @@ namespace SmartHome
                         rowIndex
                     );
 
-                    // Energy consumption
-
-                    table.Controls.Add(
-                        CreateDeviceLabel(
-                            $"{energy:0.00##} kWh",
-                            Color.White
-                        ),
-
-                        2,
-                        rowIndex
-                    );
+                    decimal watts = isOn && isOnline
+                        ? EnergyPowerModel.Watts(row.Field<string>("DeviceType")!, row.Field<int>("Brightness"),
+                            row.Field<bool?>("Eco") == true, deviceName).Actual
+                        : 0m;
+                    Label usage = CreateDeviceLabel($"{energy:0.00##} kWh · {watts:0.##} W", Color.White);
+                    ecoInfo.SetToolTip(usage, $"Estimated cost: {FormatCost(energy, row.Field<decimal?>("Rate"),
+                        row.Field<string>("Currency")?.Trim() ?? "")}");
+                    table.Controls.Add(usage, 2, rowIndex);
 
                     // Device status
 
@@ -441,7 +430,7 @@ namespace SmartHome
                 // EMPTY STATE
                 // ==================================
 
-                if (dt.Rows.Count == 0)
+                if (devices.Length == 0)
                 {
                     table.RowCount = 2;
 
@@ -490,6 +479,9 @@ namespace SmartHome
             }
             finally
             {
+                if (!EnergyDataUnavailable &&
+                    pnlmydev.Controls.OfType<Panel>().FirstOrDefault(panel => panel.AutoScroll) is { } deviceList)
+                    deviceList.AutoScrollPosition = new Point(-offset.X, -offset.Y);
                 if (layoutSuspended && !EnergyDataUnavailable)
                     pnlmydev.ResumeLayout();
             }
@@ -534,68 +526,52 @@ namespace SmartHome
             int deviceID,
             bool currentStatus)
         {
-            if (!UserSession.IsLoggedIn)
+            int userId = UserSession.UserID;
+            if (userId <= 0 || !devicePowerPending.Add(deviceID))
                 return;
 
             try
             {
-                int rows =
-                    DatabaseHelper.ExecuteNonQuery(
-
-                    @"UPDATE D
-
-                      SET D.IsOn = @NewStatus
-
-                      FROM dbo.Devices D
-
-                      INNER JOIN dbo.Rooms R
-                          ON D.RoomID = R.RoomID
-
-                      WHERE D.DeviceID = @DeviceID
-                        AND R.UserID = @UserID
-                        AND D.IsOnline = 1
-                        AND D.IsOn = @CurrentStatus",
-
-                    new SqlParameter(
-                        "@NewStatus",
-                        !currentStatus
-                    ),
-
-                    new SqlParameter(
-                        "@CurrentStatus",
-                        currentStatus
-                    ),
-
-                    new SqlParameter(
-                        "@DeviceID",
-                        deviceID
-                    ),
-
-                    new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                if (rows == 0)
+                if (DeviceNetworkSync.UseServer)
+                    await DeviceNetworkSync.SetPowerAsync(deviceID, !currentStatus, token: energyDataToken);
+                else
                 {
-                    MessageBox.Show(
-                        "Device status has changed or " +
-                        "the device is unavailable."
-                    );
+                    string? type = await DatabaseHelper.ExecuteScalarAsync("""
+                        SELECT D.DeviceType FROM dbo.Devices D JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID;
+                        """, energyDataToken, new SqlParameter("@DeviceID", deviceID),
+                        new SqlParameter("@UserID", userId)) as string;
+                    int rows;
+                    if (type != null && LightingRepository.IsLightingType(type))
+                    {
+                        var result = await new LightingRepository().ChangeAsync(userId,
+                            new LightingChange(LightingAction.Power, deviceID, On: !currentStatus, ExpectedPower: currentStatus),
+                            energyDataToken);
+                        rows = result.Changed;
+                    }
+                    else
+                        rows = await DatabaseHelper.ExecuteNonQueryAsync("""
+                        UPDATE D SET IsOn = @NewStatus
+                        FROM dbo.Devices D JOIN dbo.Rooms R ON R.RoomID = D.RoomID
+                        WHERE D.DeviceID = @DeviceID AND R.UserID = @UserID
+                          AND D.IsOnline = 1 AND D.IsOn = @CurrentStatus;
+                        """, energyDataToken, new SqlParameter("@NewStatus", !currentStatus),
+                        new SqlParameter("@CurrentStatus", currentStatus), new SqlParameter("@DeviceID", deviceID),
+                        new SqlParameter("@UserID", userId));
+                    if (rows == 0)
+                        throw new InvalidOperationException("Device status changed or the device is unavailable.");
                 }
 
-                await LoadMyDevicesAsync();
+                await Task.WhenAll(LoadEcoModeAsync(), LoadEnergyOverviewAsync());
             }
-            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested)
-            {
-            }
+            catch (OperationCanceledException) when (energyDataToken.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                ReportEnergyReadError(
-                    "Unable to update device: " +
-                    ex.Message
-                );
+                ReportEnergyReadError("Unable to update device: " + ex.Message);
+            }
+            finally
+            {
+                devicePowerPending.Remove(deviceID);
             }
         }
     }

@@ -526,7 +526,7 @@ public partial class RoomsOverviewControl : UserControl
     {
         int y = AutoScrollPosition.Y;
         TextRenderer.DrawText(e.Graphics, "Rooms Overview", RoomsTheme.Title,
-            new Rectangle(16, y + 8, Math.Max(0, Width - 190), 32), Color.White,
+            new Rectangle(16, y + 8, Math.Max(0, Width - 190), 32), ThemeManager.Text(Color.White, BackColor),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         string liveState = SecurityNetworkingService.Instance.IsConnected
             ? (string.IsNullOrWhiteSpace(networkNotice) ? "Live sync connected" : networkNotice)
@@ -534,7 +534,7 @@ public partial class RoomsOverviewControl : UserControl
         TextRenderer.DrawText(e.Graphics,
             $"Manage your rooms, view devices, and monitor energy consumption. · {liveState}",
             RoomsTheme.Subtitle,
-            new Rectangle(18, y + 40, Math.Max(0, Width - 190), 22), RoomsTheme.Muted,
+            new Rectangle(18, y + 40, Math.Max(0, Width - 190), 22), ThemeManager.Text(RoomsTheme.Muted, BackColor),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
     }
 

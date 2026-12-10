@@ -23,8 +23,11 @@ namespace Smarthome_net9
                 label.Width = ClientSize.Width - label.Left - 12;
             }
 
-            this.Paint += (s, e) =>
-                e.Graphics.DrawRectangle(Pens.MediumPurple, 0, 0, Width - 1, Height - 1);
+            Paint += (_, e) =>
+            {
+                using var border = new Pen(ThemeManager.Line(Color.MediumPurple));
+                e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            };
         }
 
         public DevicePopup(string deviceName, string room, bool currentState) : this()

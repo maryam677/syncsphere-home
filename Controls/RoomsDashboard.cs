@@ -75,7 +75,7 @@ public sealed class AddRoomButton : Control
         RoomsTheme.Prepare(e.Graphics);
         Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
         using GraphicsPath path = RoundedUIHelper.CreatePath(bounds, RoundedUIHelper.ScaleRadius(this, RoundedUIHelper.ButtonRadius));
-        using SolidBrush fill = new SolidBrush(hovered ? RoomsTheme.BlueHover : RoomsTheme.Blue);
+        using SolidBrush fill = new SolidBrush(ThemeManager.Accent(hovered ? RoomsTheme.BlueHover : RoomsTheme.Blue, hovered));
         e.Graphics.FillPath(fill, path);
         TextRenderer.DrawText(
             e.Graphics,
@@ -180,8 +180,8 @@ public sealed class RoomCardControl : Control
         Rectangle card = new Rectangle(0, 0, Width - 1, Height - 1);
         using (GraphicsPath path = RoundedUIHelper.CreatePath(card, RoundedUIHelper.ScaleRadius(this, RoundedUIHelper.CardRadius)))
         {
-            using SolidBrush fill = new SolidBrush(RoomsTheme.Card);
-            using Pen border = new Pen(hovered ? RoomsTheme.CardHover : RoomsTheme.CardBorder, 1.2f);
+            using SolidBrush fill = new SolidBrush(ThemeManager.Surface(RoomsTheme.Card));
+            using Pen border = new Pen(hovered ? ThemeManager.Accent(RoomsTheme.CardHover) : ThemeManager.Line(RoomsTheme.CardBorder), 1.2f);
             g.FillPath(fill, path);
             g.DrawPath(border, path);
         }
@@ -203,7 +203,7 @@ public sealed class RoomCardControl : Control
         int textX = photo.Right + 12;
         int textW = Math.Max(40, ring.Left - textX - 6);
         TextRenderer.DrawText(g, RoomName, RoomsTheme.CardName, new Rectangle(textX, 18, textW, 24),
-            Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            ThemeManager.Text(Color.White), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         DrawCaption(g, RoomType, textX, 40, textW);
         DrawCaption(g, $"{installed} devices · {OnlineCount} online", textX, 57, textW);
 
@@ -211,7 +211,7 @@ public sealed class RoomCardControl : Control
         using (SolidBrush dotBrush = new SolidBrush(dot))
             g.FillEllipse(dotBrush, textX, 80, 8, 8);
         TextRenderer.DrawText(g, $"{running} powered on", RoomsTheme.Status, new Rectangle(textX + 14, 74, textW - 14, 20),
-            Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            ThemeManager.Text(Color.White), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         DrawRing(g, ring);
         DrawMarks(g, Math.Min(Height - 30, photo.Bottom + 12));
@@ -219,7 +219,7 @@ public sealed class RoomCardControl : Control
 
     private static void DrawCaption(Graphics g, string text, int x, int y, int width) =>
         TextRenderer.DrawText(g, text, RoomsTheme.Small, new Rectangle(x, y, width, 18),
-            RoomsTheme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            ThemeManager.Text(RoomsTheme.Muted), TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
     private void DrawRing(Graphics g, Rectangle ring)
@@ -230,7 +230,7 @@ public sealed class RoomCardControl : Control
             ring.Y + thickness,
             ring.Width - thickness * 2,
             ring.Height - thickness * 2);
-        using Pen track = new Pen(RoomsTheme.RingTrack, thickness);
+        using Pen track = new Pen(ThemeManager.Line(RoomsTheme.RingTrack), thickness);
         g.DrawEllipse(track, arc);
 
         float sweep = Math.Clamp(ActivePercent, 0, 100) / 100f * 360f;
@@ -249,10 +249,10 @@ public sealed class RoomCardControl : Control
 
         TextRenderer.DrawText(g, ActivePercent + "%", RoomsTheme.Percent,
             new Rectangle(ring.X, ring.Y + ring.Height / 2 - 18, ring.Width, 22),
-            Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            ThemeManager.Text(Color.White), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, "Active", RoomsTheme.ActiveLabel,
             new Rectangle(ring.X, ring.Y + ring.Height / 2 + 4, ring.Width, 16),
-            RoomsTheme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            ThemeManager.Text(RoomsTheme.Muted), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 
     private void DrawMarks(Graphics g, int y)
@@ -266,7 +266,7 @@ public sealed class RoomCardControl : Control
             Rectangle pill = new Rectangle(x, y, 58, 24);
             markHits.Add(pill);
             bool on = mark.IsOn;
-            Color color = on ? RoomsTheme.Green : RoomsTheme.Red;
+            Color color = ThemeManager.Text(on ? RoomsTheme.Green : RoomsTheme.Red);
             using GraphicsPath path = RoundedPanel.GetRoundedRectPath(pill, 8);
             using SolidBrush background = new SolidBrush(Color.FromArgb(on ? 46 : 36, color));
             using Pen border = new Pen(color, 1.3f);
@@ -296,6 +296,8 @@ public sealed class RoomCardControl : Control
     private void DrawAction(Graphics g, Rectangle bounds, string text, Color background, Color foreground)
     {
         using GraphicsPath path = RoundedUIHelper.CreatePath(bounds, RoundedUIHelper.ScaleRadius(this, RoundedUIHelper.ButtonRadius));
+        background = ThemeManager.Surface(background);
+        foreground = ThemeManager.Text(foreground, background);
         using var fill = new SolidBrush(background);
         using var border = new Pen(foreground);
         g.FillPath(fill, path);
@@ -419,14 +421,14 @@ public sealed class RoomEnergyChart : Control
         Rectangle card = new Rectangle(0, 0, Width - 1, Height - 1);
         using (GraphicsPath path = RoundedPanel.GetRoundedRectPath(card, 12))
         {
-            using SolidBrush fill = new SolidBrush(RoomsTheme.Card);
-            using Pen border = new Pen(RoomsTheme.CardBorder, 1.2f);
+            using SolidBrush fill = new SolidBrush(ThemeManager.Surface(RoomsTheme.Card));
+            using Pen border = new Pen(ThemeManager.Line(RoomsTheme.CardBorder), 1.2f);
             g.FillPath(fill, path);
             g.DrawPath(border, path);
         }
 
         TextRenderer.DrawText(g, "Room energy (kWh) · Includes simulated usage", RoomsTheme.ChartTitle,
-            new Rectangle(16, 12, Width - 32, 26), Color.White,
+            new Rectangle(16, 12, Width - 32, 26), ThemeManager.Text(Color.White),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
         if (rows.Length == 0) return;
@@ -445,14 +447,14 @@ public sealed class RoomEnergyChart : Control
             _ => Math.Ceiling(peak / 2) * 2
         };
 
-        using Pen gridPen = new Pen(RoomsTheme.Grid, 1f);
+        using Pen gridPen = new Pen(ThemeManager.Line(RoomsTheme.Grid), 1f);
         int steps = Math.Clamp((right - left) / 52, 2, 7);
         for (int step = 0; step <= steps; step++)
         {
             int x = left + (int)Math.Round((right - left) * (double)step / steps);
             g.DrawLine(gridPen, x, top, x, bottom);
             TextRenderer.DrawText(g, (step * axisMax / steps).ToString("0.####"), RoomsTheme.Axis,
-                new Rectangle(x - 26, bottom + 4, 52, 16), RoomsTheme.Muted,
+                new Rectangle(x - 26, bottom + 4, 52, 16), ThemeManager.Text(RoomsTheme.Muted),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding);
         }
 
@@ -462,7 +464,7 @@ public sealed class RoomEnergyChart : Control
         {
             int y = top + i * slot + (slot - barH) / 2;
             TextRenderer.DrawText(g, rows[i].Name, RoomsTheme.Small,
-                new Rectangle(12, y - 2, left - 20, barH + 4), RoomsTheme.Muted,
+                new Rectangle(12, y - 2, left - 20, barH + 4), ThemeManager.Text(RoomsTheme.Muted),
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
             int barW = (int)Math.Round((right - left) * (rows[i].Kwh / axisMax));
@@ -472,7 +474,7 @@ public sealed class RoomEnergyChart : Control
             {
                 Rectangle bar = new Rectangle(left, y, barW, barH);
                 using GraphicsPath barPath = RoundedPanel.GetRoundedRectPath(bar, barH / 2);
-                using SolidBrush barBrush = new SolidBrush(RoomsTheme.Bar);
+                using SolidBrush barBrush = new SolidBrush(ThemeManager.Accent(RoomsTheme.Bar));
                 g.FillPath(barBrush, barPath);
             }
 
@@ -481,12 +483,12 @@ public sealed class RoomEnergyChart : Control
             if (labelX + 68 > Width - 10)
                 labelX = Math.Max(left + 4, left + barW - 68);
             TextRenderer.DrawText(g, value, RoomsTheme.Small,
-                new Rectangle(labelX, y - 2, 72, barH + 4), Color.White,
+                new Rectangle(labelX, y - 2, 72, barH + 4), ThemeManager.Text(Color.White),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         TextRenderer.DrawText(g, "Energy (kWh)", RoomsTheme.Axis,
-            new Rectangle(left, Height - 22, right - left, 16), RoomsTheme.Muted,
+            new Rectangle(left, Height - 22, right - left, 16), ThemeManager.Text(RoomsTheme.Muted),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }
@@ -524,14 +526,14 @@ public sealed class DeviceStatusDonut : Control
         Rectangle card = new Rectangle(0, 0, Width - 1, Height - 1);
         using (GraphicsPath path = RoundedPanel.GetRoundedRectPath(card, 12))
         {
-            using SolidBrush fill = new SolidBrush(RoomsTheme.Card);
-            using Pen border = new Pen(RoomsTheme.CardBorder, 1.2f);
+            using SolidBrush fill = new SolidBrush(ThemeManager.Surface(RoomsTheme.Card));
+            using Pen border = new Pen(ThemeManager.Line(RoomsTheme.CardBorder), 1.2f);
             g.FillPath(fill, path);
             g.DrawPath(border, path);
         }
 
         TextRenderer.DrawText(g, "Devices Status", RoomsTheme.ChartTitle,
-            new Rectangle(16, 12, Width - 32, 26), Color.White,
+            new Rectangle(16, 12, Width - 32, 26), ThemeManager.Text(Color.White),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         int total = ActiveCount + InactiveCount;
@@ -541,7 +543,7 @@ public sealed class DeviceStatusDonut : Control
         int thickness = Math.Max(14, diameter / 8);
         Rectangle arc = new Rectangle(ring.X + thickness / 2, ring.Y + thickness / 2, ring.Width - thickness, ring.Height - thickness);
 
-        using Pen track = new Pen(RoomsTheme.RingTrack, thickness);
+        using Pen track = new Pen(ThemeManager.Line(RoomsTheme.RingTrack), thickness);
         g.DrawEllipse(track, arc);
 
         if (total > 0)
@@ -561,14 +563,14 @@ public sealed class DeviceStatusDonut : Control
             arc.Y + (arc.Height - hole) / 2,
             hole,
             hole);
-        using (SolidBrush holeFill = new SolidBrush(RoomsTheme.Card))
+        using (SolidBrush holeFill = new SolidBrush(ThemeManager.Surface(RoomsTheme.Card)))
             g.FillEllipse(holeFill, holeBox);
 
         float numberSize = Math.Max(11f, Math.Min(18f, hole / 4.2f));
         using Font numberFont = new Font("Segoe UI", numberSize, FontStyle.Bold, GraphicsUnit.Point);
         using Font captionFont = new Font("Segoe UI", Math.Max(7.5f, numberSize * 0.48f), FontStyle.Regular, GraphicsUnit.Point);
-        using SolidBrush numberBrush = new SolidBrush(Color.White);
-        using SolidBrush captionBrush = new SolidBrush(RoomsTheme.Muted);
+        using SolidBrush numberBrush = new SolidBrush(ThemeManager.Text(Color.White));
+        using SolidBrush captionBrush = new SolidBrush(ThemeManager.Text(RoomsTheme.Muted));
         using StringFormat centered = new StringFormat
         {
             Alignment = StringAlignment.Center,
@@ -596,9 +598,9 @@ public sealed class DeviceStatusDonut : Control
         using SolidBrush swatch = new SolidBrush(color);
         g.FillRectangle(swatch, x, y + 4, 12, 12);
         TextRenderer.DrawText(g, label, RoomsTheme.Small, new Rectangle(x + 20, y, width - 52, 20),
-            RoomsTheme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            ThemeManager.Text(RoomsTheme.Muted), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, percent, RoomsTheme.Status, new Rectangle(x, y, width, 20),
-            Color.White, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            ThemeManager.Text(Color.White), TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }
 

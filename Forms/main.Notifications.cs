@@ -75,6 +75,8 @@ namespace WinFormsApp2
             notificationBadgeTimer.Tick += (_, _) =>
             {
                 RefreshNotificationBadge();
+                if (pnlNotificationsMenu.Visible && !popupRefreshing)
+                    LoadNotificationPopup();
             };
 
             Disposed += (_, _) =>
@@ -154,6 +156,7 @@ namespace WinFormsApp2
                                 WHERE UserID = @UserID AND IsRead = 0
                                 """, token, new SqlParameter("@UserID", userId));
                             unreadCount = Convert.ToInt32(result);
+                            unreadCount += (await NotificationService.GetUnsavedAsync(userId, token)).Count;
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
                         {
@@ -162,6 +165,7 @@ namespace WinFormsApp2
                         catch (Exception ex)
                         {
                             System.Diagnostics.Debug.WriteLine("Notification Badge Error: " + ex.Message);
+                            unreadCount = SecurityNetworkingService.Instance.GetUnsavedNotificationsForUser(userId).Count;
                         }
                     }
 
@@ -170,9 +174,8 @@ namespace WinFormsApp2
 
                     if (userId != UserSession.UserID)
                         notificationBadgeRefreshRequested = true;
-                    else
+                    else if (!notificationBadgeRefreshRequested)
                     {
-                        unreadCount += SecurityNetworkingService.Instance.GetRecentUnsavedNotifications().Count;
                         notificationBadge.Text = unreadCount > 99 ? "99+" : unreadCount.ToString();
                         notificationBadge.Visible = unreadCount > 0;
                         if (notificationBadge.Visible)
@@ -202,8 +205,7 @@ namespace WinFormsApp2
 
                 notificationBadgeTimer.Dispose();
 
-                notificationBadgeLifetime = new CancellationTokenSource();
-            notificationBadgeTimer = null;
+                notificationBadgeTimer = null;
             }
         }
     }

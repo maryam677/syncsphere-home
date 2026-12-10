@@ -437,6 +437,7 @@ namespace WinFormsApp2.UserControls
             }
             if (cameras.Count == 0)
                 menu.Items.Add(new ToolStripMenuItem("No cameras") { Enabled = false });
+            ThemeManager.StyleMenu(menu);
             menu.Show(button, new Point(0, button.Height));
         }
 
@@ -985,10 +986,10 @@ namespace WinFormsApp2.UserControls
 
             protected override void OnPaint(PaintEventArgs e)
             {
-                e.Graphics.Clear(Parent?.BackColor ?? Tile);
-                using var track = new SolidBrush(Tile);
+                e.Graphics.Clear(Parent?.BackColor ?? ThemeManager.Surface(Tile));
+                using var track = new SolidBrush(ThemeManager.Surface(Tile));
                 using var fill = new SolidBrush(ForeColor);
-                using var border = new Pen(Color.FromArgb(84, 68, 132));
+                using var border = new Pen(ThemeManager.Line(Color.FromArgb(84, 68, 132)));
                 var bounds = Rectangle.Inflate(ClientRectangle, -1, -1);
                 if (bounds.Width <= 0 || bounds.Height <= 0)
                     return;

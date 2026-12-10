@@ -63,7 +63,7 @@ namespace WinFormsApp2.classes
                 (ClientSize.Height - diameter) / 2, diameter, diameter);
 
             using Pen backgroundPen =
-                new Pen(Color.FromArgb(60, 65, 95), 15);
+                new Pen(ThemeManager.Line(Color.FromArgb(60, 65, 95)), 15);
 
             using Pen greenPen =
                 new Pen(Color.FromArgb(49, 227, 128), 15);
@@ -99,7 +99,7 @@ namespace WinFormsApp2.classes
             using Font labelFont =
                 new Font("Segoe UI", 10);
 
-            using Brush brush = new SolidBrush(Color.White);
+            using Brush brush = new SolidBrush(ThemeManager.Text(Color.White, BackColor));
 
             using StringFormat format = new StringFormat
             {

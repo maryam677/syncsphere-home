@@ -38,11 +38,11 @@
             lblName = new Label();
             lblPersonalTitle = new Label();
             pnlNotificationSettings = new Panel();
-            chk2FA = new CheckBox();
             lblNotificationTitle = new Label();
             chkDeviceNotifications = new CheckBox();
             chkAutomationUpdates = new CheckBox();
             chkSecurityAlerts = new CheckBox();
+            chk2FA = new CheckBox();
             pnlSecuritySettings = new Panel();
             btnChangePassword = new Button();
             lbl2FA = new Label();
@@ -50,9 +50,7 @@
             lblPassword = new Label();
             lblSecurityTitle = new Label();
             pnlAppearanceSettings = new Panel();
-            cmbLanguage = new ComboBox();
             cmbTheme = new ComboBox();
-            lblLanguage = new Label();
             lblTheme = new Label();
             lblAppearanceTitle = new Label();
             pnlPersonalSettings.SuspendLayout();
@@ -161,18 +159,6 @@
             pnlNotificationSettings.Size = new Size(1025, 170);
             pnlNotificationSettings.TabIndex = 3;
             // 
-            // chk2FA
-            // 
-            chk2FA.AutoSize = true;
-            chk2FA.BackColor = Color.Transparent;
-            chk2FA.Enabled = false;
-            chk2FA.Location = new Point(859, 125);
-            chk2FA.Name = "chk2FA";
-            chk2FA.Size = new Size(76, 24);
-            chk2FA.TabIndex = 4;
-            chk2FA.Text = "Enable";
-            chk2FA.UseVisualStyleBackColor = false;
-            // 
             // lblNotificationTitle
             // 
             lblNotificationTitle.AutoSize = true;
@@ -213,10 +199,22 @@
             chkSecurityAlerts.Text = "Security Alerts";
             chkSecurityAlerts.UseVisualStyleBackColor = true;
             // 
+            // chk2FA
+            // 
+            chk2FA.AutoSize = true;
+            chk2FA.BackColor = Color.Transparent;
+            chk2FA.Enabled = false;
+            chk2FA.Location = new Point(859, 125);
+            chk2FA.Name = "chk2FA";
+            chk2FA.Size = new Size(76, 24);
+            chk2FA.TabIndex = 4;
+            chk2FA.Text = "Enable";
+            chk2FA.UseVisualStyleBackColor = false;
+            // 
             // pnlSecuritySettings
             // 
-            pnlSecuritySettings.Controls.Add(chk2FA);
             pnlSecuritySettings.BackColor = Color.FromArgb(32, 38, 77);
+            pnlSecuritySettings.Controls.Add(chk2FA);
             pnlSecuritySettings.Controls.Add(btnChangePassword);
             pnlSecuritySettings.Controls.Add(lbl2FA);
             pnlSecuritySettings.Controls.Add(lblPasswordDesc);
@@ -278,25 +276,13 @@
             // pnlAppearanceSettings
             // 
             pnlAppearanceSettings.BackColor = Color.FromArgb(32, 38, 77);
-            pnlAppearanceSettings.Controls.Add(cmbLanguage);
             pnlAppearanceSettings.Controls.Add(cmbTheme);
-            pnlAppearanceSettings.Controls.Add(lblLanguage);
             pnlAppearanceSettings.Controls.Add(lblTheme);
             pnlAppearanceSettings.Controls.Add(lblAppearanceTitle);
             pnlAppearanceSettings.Location = new Point(25, 680);
             pnlAppearanceSettings.Name = "pnlAppearanceSettings";
             pnlAppearanceSettings.Size = new Size(1025, 170);
             pnlAppearanceSettings.TabIndex = 5;
-            // 
-            // cmbLanguage
-            // 
-            cmbLanguage.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbLanguage.FormattingEnabled = true;
-            cmbLanguage.Items.AddRange(new object[] { "English ", "Arabic" });
-            cmbLanguage.Location = new Point(520, 80);
-            cmbLanguage.Name = "cmbLanguage";
-            cmbLanguage.Size = new Size(151, 28);
-            cmbLanguage.TabIndex = 4;
             // 
             // cmbTheme
             // 
@@ -307,15 +293,6 @@
             cmbTheme.Name = "cmbTheme";
             cmbTheme.Size = new Size(151, 28);
             cmbTheme.TabIndex = 3;
-            // 
-            // lblLanguage
-            // 
-            lblLanguage.AutoSize = true;
-            lblLanguage.Location = new Point(520, 55);
-            lblLanguage.Name = "lblLanguage";
-            lblLanguage.Size = new Size(74, 20);
-            lblLanguage.TabIndex = 2;
-            lblLanguage.Text = "Language";
             // 
             // lblTheme
             // 
@@ -384,9 +361,7 @@
         private Label lblPasswordDesc;
         private Label lblPassword;
         private Label lblSecurityTitle;
-        private ComboBox cmbLanguage;
         private ComboBox cmbTheme;
-        private Label lblLanguage;
         private Label lblTheme;
         private Label lblAppearanceTitle;
         private CheckBox chk2FA;

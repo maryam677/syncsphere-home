@@ -10,7 +10,7 @@ namespace SmartHome
 {
     public partial class Energycontrol
     {
-        private async Task LoadTopDevicesAsync()
+        private void RenderTopDevices(DataRow[] devices)
         {
             if (EnergyDataUnavailable)
                 return;
@@ -33,7 +33,7 @@ namespace SmartHome
 
                 Label title = new Label
                 {
-                    Text = "Top Devices",
+                    Text = "Top Devices · All recorded",
                     Font = rankingHeadingFont,
                     ForeColor = Color.White,
                     BackColor = Color.Transparent,
@@ -43,47 +43,7 @@ namespace SmartHome
 
                 pnltop.Controls.Add(title);
 
-                if (!UserSession.IsLoggedIn)
-                    return;
-
-                using DataTable dt =
-                    await DatabaseHelper.ExecuteQueryAsync(
-
-                    @"SELECT TOP 5
-                        D.DeviceID,
-                        D.DeviceName,
-                        COALESCE(
-                            SUM(E.EnergyKWh), 0
-                        ) AS TotalEnergy
-
-                      FROM dbo.Devices D
-
-                      INNER JOIN dbo.Rooms R
-                          ON D.RoomID = R.RoomID
-
-                      LEFT JOIN dbo.EnergyReadings E
-                          ON D.DeviceID = E.DeviceID
-
-                      WHERE R.UserID = @UserID
-
-                      GROUP BY
-                          D.DeviceID,
-                          D.DeviceName
-
-                      ORDER BY
-                          TotalEnergy DESC,
-                          D.DeviceID",
-
-                    energyDataToken, new SqlParameter(
-                        "@UserID",
-                        UserSession.UserID
-                    )
-                );
-
-                if (EnergyDataUnavailable)
-                    return;
-
-                if (dt.Rows.Count == 0)
+                if (devices.Length == 0)
                 {
                     Label empty = new Label
                     {
@@ -102,7 +62,7 @@ namespace SmartHome
                 decimal maxEnergy = Math.Max(
                     0m,
                     Convert.ToDecimal(
-                        dt.Rows[0]["TotalEnergy"]
+                        devices[0]["TotalEnergy"]
                     )
                 );
 
@@ -113,7 +73,7 @@ namespace SmartHome
                     pnltop.ClientSize.Width - 30
                 );
 
-                foreach (DataRow row in dt.Rows)
+                foreach (DataRow row in devices)
                 {
                     string deviceName =
                         row["DeviceName"].ToString() ?? "";
