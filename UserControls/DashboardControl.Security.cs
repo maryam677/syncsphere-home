@@ -43,38 +43,38 @@ namespace Smarthome_.net9
 
                 SafeDashboardInvoke(() =>
                 {
-                    int alerts = security.Zones.Count(zone => !zone.IsSecure || zone.Door is "Open" or "Unlocked");
-                    SetLabel(lblsecure,
-                        security.Zones.Count == 0 ? "Not monitored" : alerts == 0 ? "All Zones Secure" : $"{alerts} Zone Alert",
-                        security.Zones.Count == 0 ? Color.Silver : alerts == 0 ? Color.LimeGreen : Color.OrangeRed);
+                    if (userId != UserSession.UserID)
+                        return;
+                    var available = security.Devices.Where(d => d.ZoneId.HasValue && d.Available &&
+                        d.Capability is "Motion" or "Door").ToArray();
+                    bool armed = security.Alarm.State != AlarmState.Disarmed;
+                    bool alarm = security.Alarm.State == AlarmState.Triggered;
+                    bool degraded = security.Zones.Any(z => !available.Any(d => d.ZoneId == z.Id)) ||
+                        security.Devices.Any(d => d.Capability is "Door" or "Motion" && (!d.ZoneId.HasValue || !d.Available));
+                    string coverage = alarm ? "Simulated alarm active" :
+                        security.Devices.Count == 0 ? "No security devices" :
+                        security.Zones.Count == 0 ? "No zones configured" :
+                        !armed ? "Disarmed · Not monitoring" : available.Length == 0 ? "No available sensors" :
+                        degraded ? "Monitoring · Limited coverage" : "Monitoring (simulated)";
+                    SetLabel(lblsecure, coverage, alarm ? Color.OrangeRed : armed && !degraded ? Color.LimeGreen : Color.Orange);
 
                     int active = security.Cameras.Count(camera => camera.IsOn && camera.IsOnline);
-                    SetLabel(lblactive,
-                        security.Cameras.Count == 0 ? "No cameras" : active == 0 ? "Inactive" : $"{active} Active",
-                        security.Cameras.Count == 0 ? Color.Silver : active == 0 ? Color.OrangeRed : Color.LimeGreen);
-
-                    SetLabel(lblarmed, security.Alarm.State.ToString(), security.Alarm.State switch
-                    {
-                        AlarmState.Armed => Color.LimeGreen,
-                        AlarmState.Triggered => Color.OrangeRed,
-                        _ => Color.Orange
-                    });
+                    SetLabel(lblactive, security.Cameras.Count == 0 ? "No cameras" :
+                        $"{active} active · {security.Cameras.Count(camera => !camera.IsOnline)} offline",
+                        active > 0 ? Color.LimeGreen : Color.Silver);
+                    SetLabel(lblarmed, alarm ? security.Alarm.Acknowledged ? "Alarm acknowledged" : "Alarm active" :
+                        !armed && security.Zones.Count == 0 ? "Unconfigured" : security.Alarm.State.ToString(),
+                        alarm ? Color.OrangeRed : armed ? Color.LimeGreen : Color.Orange);
 
                     var latestDoor = security.Zones.Where(zone => zone.DoorTime.HasValue)
                         .OrderByDescending(zone => zone.DoorTime).FirstOrDefault();
-                    if (latestDoor is null)
-                    {
-                        SetLabel(lbllocked, "No data", Color.Silver);
-                    }
-                    else
-                    {
-                        SetLabel(lbllocked, latestDoor.Door + (latestDoor.DoorSimulated ? " (simulated)" : ""), latestDoor.Door switch
-                        {
-                            "Open" or "Unlocked" => Color.OrangeRed,
-                            "Locked" => Color.LimeGreen,
-                            _ => Color.Silver
-                        });
-                    }
+                    var locks = security.Devices.Where(d => d.Capability == "Lock").ToArray();
+                    int locked = locks.Count(d => d.Available && d.Observation == "Locked");
+                    int unlocked = locks.Count(d => d.Available && d.Observation == "Unlocked");
+                    string door = latestDoor is null ? "No door data" : $"{latestDoor.Door} (simulated)";
+                    if (locks.Length > 0)
+                        door += $" · {locked} locked, {unlocked} unlocked, {locks.Length-locked-unlocked} unavailable/unknown";
+                    SetLabel(lbllocked, door, latestDoor?.Door == "Open" || unlocked > 0 ? Color.OrangeRed : Color.Silver);
 
                     var motion = security.Zones.Where(zone => zone.MotionTime.HasValue)
                         .OrderByDescending(zone => zone.MotionTime).FirstOrDefault();
@@ -88,7 +88,8 @@ namespace Smarthome_.net9
                     }
                     else
                     {
-                        SetLabel(lblnoactivity, "No data", Color.Silver);
+                        SetLabel(lblnoactivity, security.Devices.Any(d => d.Capability == "Motion")
+                            ? "No motion observations" : "No motion sensors", Color.Silver);
                     }
                 });
             }

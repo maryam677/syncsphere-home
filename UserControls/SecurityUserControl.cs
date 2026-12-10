@@ -1,3 +1,5 @@
+using System.Data;
+using System.Text.Json;
 using System.ComponentModel;
 using Microsoft.Data.SqlClient;
 using WinFormsApp2.classes;
@@ -36,11 +38,20 @@ namespace WinFormsApp2.UserControls
         private bool reportPending;
         private bool arranging;
         private int sessionUserId;
+        private bool commandPending;
+        private int commandVersion;
+        private bool stale;
+        private readonly CancellationTokenSource securityLifetime = new();
+        private readonly CancellationToken securityToken;
+        private bool securityDetached;
+        private readonly Button zoneSettings = new();
+        private readonly Button alarmActions = new();
         private string? lastNetworkNotice;
         private bool networkSubscribed;
 
         public SecurityUserControl()
         {
+            securityToken = securityLifetime.Token;
             InitializeComponent();
             if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
                 return;
@@ -87,7 +98,8 @@ namespace WinFormsApp2.UserControls
                 if (!Visible)
                 {
                     alarmPopup?.Close();
-                    cameraMenu?.Close();
+                    if (cameraMenu is { IsDisposed: false } activeMenu)
+                        activeMenu.Close();
                 }
             };
         }
@@ -128,6 +140,9 @@ namespace WinFormsApp2.UserControls
 
         private void DetachSecurityEvents()
         {
+            if (securityDetached)
+                return;
+            securityDetached = true;
             if (networkSubscribed)
             {
                 SecurityNetworkingService.Instance.SecurityAlertReceived -= OnNetworkSecurityAlertReceived;
@@ -139,6 +154,8 @@ namespace WinFormsApp2.UserControls
             tmrAuto.Stop();
             tmrUi.Stop();
             diagnosticRun?.Cancel();
+            securityLifetime.Cancel();
+            securityLifetime.Dispose();
             alarmPopup?.Dispose();
             cameraMenu?.Dispose();
             tips.Dispose();
@@ -188,7 +205,9 @@ namespace WinFormsApp2.UserControls
             {
                 Name = "colSource", HeaderText = "Source", FillWeight = 80
             });
-            tips.SetToolTip(sendAlertButton, "Send a security alert to the Smart Home Server using the shared TCP client.");
+            historyGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Device", FillWeight = 90 });
+            historyGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Type", FillWeight = 85 });
+            tips.SetToolTip(sendAlertButton, "Save an alert to the account history. Connected clients use server confirmation.");
             tips.SetToolTip(cameraList, "View and control all your cameras, including cameras without a security zone.");
             historyCard.Controls.AddRange([historyTitle, sendAlertButton, cameraList, historyGrid]);
             Controls.Add(historyCard);
@@ -207,7 +226,19 @@ namespace WinFormsApp2.UserControls
             pageNumber.ForeColor = Color.White;
             previous.Click += (_, _) => { pageIndex--; RenderZones(); ArrangeContent(); };
             next.Click += (_, _) => { pageIndex++; RenderZones(); ArrangeContent(); };
-            zonePager.Controls.AddRange([previous, pageNumber, next]);
+            ConfigureButton(zoneSettings, "Zones / Locks", 108);
+            ConfigureButton(alarmActions, "Alarm", 66);
+            zoneSettings.Click += OpenZoneSettings;
+            alarmActions.Click += (_, _) =>
+            {
+                cameraMenu?.Dispose();
+                var menu = cameraMenu = new ContextMenuStrip();
+                menu.Items.Add("Acknowledge simulated alarm", null, async (_, _) => await RunTransitionAsync("ACK_ALARM"));
+                menu.Items.Add("Clear simulated alarm", null, async (_, _) => await RunTransitionAsync("CLEAR_ALARM"));
+                ThemeManager.StyleMenu(menu);
+                menu.Show(alarmActions, new Point(0, alarmActions.Height));
+            };
+            zonePager.Controls.AddRange([previous, pageNumber, next, zoneSettings, alarmActions]);
             Controls.Add(zonePager);
         }
 
@@ -288,91 +319,48 @@ namespace WinFormsApp2.UserControls
             }
         }
 
-        private void btnArm_Click(object? sender, EventArgs e)
-        {
-            if (Execute(() => repository.SetArmed(true)))
-            {
-                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                    Title: "Security System Armed",
-                    Message: "Security alarm system has been armed.",
-                    Severity: "Info",
-                    EventType: "AlarmArmed",
-                    Action: "ARM",
-                    Status: "Armed"));
-            }
-        }
+        private async void btnArm_Click(object? sender, EventArgs e) => await RunTransitionAsync("ARM");
 
-        private void btnDisarm_Click(object? sender, EventArgs e)
-        {
-            tmrAuto.Stop();
-            if (Execute(() => repository.SetArmed(false)))
-            {
-                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                    Title: "Security System Disarmed",
-                    Message: "Security alarm system has been disarmed.",
-                    Severity: "Info",
-                    EventType: "AlarmDisarmed",
-                    Action: "DISARM",
-                    Status: "Disarmed"));
-            }
-        }
+        private async void btnDisarm_Click(object? sender, EventArgs e) => await RunTransitionAsync("DISARM");
 
-        private void chkAutoSim_CheckedChanged(object? sender, EventArgs e)
+        private async void chkAutoSim_CheckedChanged(object? sender, EventArgs e)
         {
             if (!updating && !DesignMode && LicenseManager.UsageMode != LicenseUsageMode.Designtime)
-            {
-                if (!chkAutoSim.Checked)
-                    tmrAuto.Stop();
-                Execute(() => repository.SetAutoSimulation(chkAutoSim.Checked));
-            }
+                await RunTransitionAsync(chkAutoSim.Checked ? "AUTO_ON" : "AUTO_OFF");
         }
 
-        private void btnMotion_Click(object? sender, EventArgs e)
+        private async void btnMotion_Click(object? sender, EventArgs e)
         {
             if (sender is Button { Tag: SecurityZone zone })
-            {
-                bool wasArmed = snapshot?.Alarm.State == AlarmState.Armed;
-                if (Execute(() => repository.SimulateMotion(zone.Id)))
-                {
-                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                        Title: wasArmed ? $"Security Alarm Triggered — {zone.Name}" : $"Motion Detected — {zone.Name}",
-                        Message: wasArmed
-                            ? $"Alarm triggered by motion detected in {zone.Name}."
-                            : $"Motion detected in {zone.Name}.",
-                        Severity: wasArmed ? "Critical" : "Warning",
-                        EventType: wasArmed ? "AlarmTriggered" : "Motion",
-                        Action: "MOTION_DETECTED",
-                        ZoneId: zone.Id,
-                        ZoneName: zone.Name,
-                        Status: wasArmed ? "Triggered" : "Motion"));
-                }
-            }
+                await RunTransitionAsync("MOTION_DETECTED", zoneId: zone.Id);
         }
 
-        private void btnDoor_Click(object? sender, EventArgs e)
+        private async void btnDoor_Click(object? sender, EventArgs e)
         {
-            if (sender is Button { Tag: SecurityZone zone })
+            if (sender is not Button { Tag: SecurityZone zone } button || snapshot is null)
+                return;
+
+            var contacts = snapshot.Devices.Where(d => d.ZoneId == zone.Id && d.Capability == "Door").ToArray();
+            if (contacts.Length <= 1)
             {
-                bool opening = zone.Door != "Open";
-                bool wasArmed = snapshot?.Alarm.State == AlarmState.Armed;
-                if (Execute(() => repository.SimulateDoor(zone.Id, opening)))
-                {
-                    bool triggersAlarm = opening && wasArmed;
-                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                        Title: triggersAlarm
-                            ? $"Security Alarm Triggered — {zone.Name}"
-                            : opening ? $"Door Opened — {zone.Name}" : $"Door Closed — {zone.Name}",
-                        Message: triggersAlarm
-                            ? $"Alarm triggered because a door opened in {zone.Name}."
-                            : opening ? $"Door opened in {zone.Name}." : $"Door closed in {zone.Name}.",
-                        Severity: triggersAlarm ? "Critical" : opening ? "Warning" : "Info",
-                        EventType: triggersAlarm ? "AlarmTriggered" : "Door",
-                        Action: opening ? "DOOR_OPENED" : "DOOR_CLOSED",
-                        ZoneId: zone.Id,
-                        ZoneName: zone.Name,
-                        Status: triggersAlarm ? "Triggered" : opening ? "Open" : "Closed"));
-                }
+                await RunTransitionAsync(zone.Door == "Open" ? "DOOR_CLOSED" : "DOOR_OPENED", zoneId: zone.Id);
+                return;
             }
+
+            cameraMenu?.Dispose();
+            var menu = cameraMenu = new ContextMenuStrip();
+            foreach (var contact in contacts)
+            {
+                var item = new ToolStripMenuItem($"{contact.Name} · " +
+                    (!contact.IsOnline ? "Offline" : contact.IsOn ? "Ready" : "Off")) { Enabled = contact.Available };
+                item.DropDownItems.Add("Simulate open", null, async (_, _) =>
+                    await RunTransitionAsync("DOOR_OPENED", zone.Id, contact.Id));
+                item.DropDownItems.Add("Simulate closed", null, async (_, _) =>
+                    await RunTransitionAsync("DOOR_CLOSED", zone.Id, contact.Id));
+                menu.Items.Add(item);
+            }
+            ThemeManager.StyleMenu(menu);
+            menu.Show(button, new Point(0, button.Height));
         }
 
         private void btnCamera_Click(object? sender, EventArgs e)
@@ -383,7 +371,7 @@ namespace WinFormsApp2.UserControls
             OpenCameraMenu(button, cameras);
         }
 
-        private bool cameraCommandPending;
+
 
         private void OpenCameraMenu(Button button, IReadOnlyList<SecurityCamera> cameras)
         {
@@ -402,36 +390,8 @@ namespace WinFormsApp2.UserControls
                 item.Click += async (_, _) =>
                 {
                     var latest = snapshot?.Cameras.FirstOrDefault(item => item.Id == camera.Id);
-                    if (latest?.IsOnline != true || cameraCommandPending)
-                        return;
-
-                    cameraCommandPending = true;
-                    try
-                    {
-                        bool nextOn = !latest.IsOn;
-                        if (DeviceNetworkSync.UseServer)
-                        {
-                            await DeviceNetworkSync.SetPowerAsync(latest.Id, nextOn);
-                            lastNetworkNotice = "Camera power confirmed by server.";
-                        }
-                        else if (Execute(() => repository.SetCameraPower(latest.Id, nextOn)))
-                        {
-                            lastNetworkNotice = "Camera power saved locally.";
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
-                    {
-                        lastNetworkNotice = ex.Message;
-                    }
-                    finally
-                    {
-                        cameraCommandPending = false;
-                        if (CanUpdate)
-                        {
-                            RefreshSecurity(reportErrors: false);
-                            UpdateNetworkSubtitle();
-                        }
-                    }
+                    if (latest?.IsOnline == true)
+                        await RunTransitionAsync(latest.IsOn ? "CAMERA_OFF" : "CAMERA_ON", deviceId: latest.Id);
                 };
                 menu.Items.Add(item);
             }
@@ -441,52 +401,27 @@ namespace WinFormsApp2.UserControls
             menu.Show(button, new Point(0, button.Height));
         }
 
-        private void btnReset_Click(object? sender, EventArgs e)
+        private async void btnReset_Click(object? sender, EventArgs e)
         {
             if (sender is Button { Tag: SecurityZone zone })
-            {
-                if (Execute(() => repository.ResetZone(zone.Id)))
-                {
-                    _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                        Title: $"Zone Reset — {zone.Name}",
-                        Message: $"Security zone {zone.Name} was reset and secured.",
-                        Severity: "Info",
-                        EventType: "Reset",
-                        Action: "RESET_ZONE",
-                        ZoneId: zone.Id,
-                        ZoneName: zone.Name,
-                        Status: "Secure"));
-                }
-            }
+                await RunTransitionAsync("RESET_ZONE", zoneId: zone.Id);
         }
 
-        private void tmrAuto_Tick(object? sender, EventArgs e)
+        private async void tmrAuto_Tick(object? sender, EventArgs e)
         {
-            if (refreshing || !CanUpdate || !tmrAuto.Enabled ||
-                snapshot is not { Alarm: { AutoSimulate: true, State: AlarmState.Armed } } current || current.Zones.Count == 0)
+            if (refreshing || !CanUpdate || commandPending || stale ||
+                snapshot is not { Alarm: { AutoSimulate: true, State: AlarmState.Armed } } current)
                 return;
-            var zone = current.Zones[Random.Shared.Next(current.Zones.Count)];
-            bool motion = Random.Shared.Next(2) == 0;
-            bool opening = zone.Door != "Open";
-            if (Execute(() => repository.SimulateAutomatically(zone.Id, motion, opening), reportErrors: false))
-            {
-                bool triggersAlarm = motion || opening;
-                _ = PublishSecurityAlertAsync(new SecurityAlertPayload(
-                    Title: triggersAlarm
-                        ? $"Security Alarm Triggered — {zone.Name}"
-                        : $"Door Closed — {zone.Name}",
-                    Message: motion
-                        ? $"Automated security simulation detected motion in {zone.Name}."
-                        : opening
-                            ? $"Automated security simulation detected door opened in {zone.Name}."
-                            : $"Automated security simulation closed door in {zone.Name}.",
-                    Severity: triggersAlarm ? "Critical" : "Info",
-                    EventType: triggersAlarm ? "AlarmTriggered" : "Door",
-                    Action: motion ? "MOTION_DETECTED" : opening ? "DOOR_OPENED" : "DOOR_CLOSED",
-                    ZoneId: zone.Id,
-                    ZoneName: zone.Name,
-                    Status: triggersAlarm ? "Triggered" : "Closed"));
-            }
+
+            var sensors = current.Devices.Where(d => d.Available && d.ZoneId.HasValue &&
+                d.Capability is "Motion" or "Door").ToArray();
+            if (sensors.Length == 0)
+                return;
+            var sensor = sensors[Random.Shared.Next(sensors.Length)];
+            var zone = current.Zones.FirstOrDefault(item => item.Id == sensor.ZoneId);
+            await RunTransitionAsync(sensor.Capability == "Motion" ? "MOTION_DETECTED" :
+                zone?.Door == "Open" ? "DOOR_CLOSED" : "DOOR_OPENED",
+                zoneId: sensor.ZoneId, deviceId: sensor.Id, automatic: true);
         }
 
         private bool CanUpdate => Visible && !IsDisposed && !Disposing && Parent is not null &&
@@ -495,8 +430,9 @@ namespace WinFormsApp2.UserControls
         private void UpdateTimers()
         {
             tmrUi.Enabled = CanUpdate;
-            tmrAuto.Enabled = CanUpdate && chkAutoSim.Checked &&
-                snapshot is { Alarm: { AutoSimulate: true, State: AlarmState.Armed }, Zones.Count: > 0 };
+            tmrAuto.Enabled = CanUpdate && !commandPending && !stale &&
+                snapshot is { Alarm: { AutoSimulate: true, State: AlarmState.Armed } } current &&
+                current.Devices.Any(d => d.Available && d.ZoneId.HasValue && d.Capability is "Motion" or "Door");
         }
 
         private void tmrUi_Tick(object? sender, EventArgs e)
@@ -507,89 +443,179 @@ namespace WinFormsApp2.UserControls
                 RefreshSecurity(reportErrors: false);
         }
 
-        private bool Execute(Action action, bool reportErrors = true)
+        private async Task RunTransitionAsync(string action, int? zoneId = null, int? deviceId = null,
+            int? roomId = null, bool automatic = false, string? body = null, string severity = "Warning")
         {
-            if (snapshot is null || !CanUpdate)
-                return false;
-            bool succeeded = false;
+            if (!CanUpdate || commandPending || stale)
+                return;
+
+            int userId = sessionUserId;
+            CancellationToken token = securityToken;
+            commandPending = true;
+            commandVersion++;
+            UpdateCommandButtons();
+            UpdateTimers();
             try
             {
-                action();
-                succeeded = true;
+                if (DeviceNetworkSync.UseServer)
+                {
+                    var reply = await NetworkManager.Instance.RequestAsync(new NetworkMessage
+                    {
+                        Type = "SECURITY_EVENT", RequestId = Guid.NewGuid().ToString("N"), Action = action,
+                        ZoneId = zoneId, DeviceId = deviceId, RoomId = roomId, Message = body, Severity = severity,
+                        AdditionalData = new()
+                        {
+                            ["transition"] = JsonSerializer.SerializeToElement(true),
+                            ["automatic"] = JsonSerializer.SerializeToElement(automatic)
+                        }
+                    }, token);
+                    if (reply.Success != true)
+                        throw new InvalidOperationException(reply.Message ?? "Security command rejected.");
+                    lastNetworkNotice = $"Server confirmed: {reply.Message}";
+                    NotificationService.NotifyNotificationsChanged(userId);
+                }
+                else
+                {
+                    using var connection = DatabaseConnection.GetConnection();
+                    await connection.OpenAsync(token);
+                    var result = await SecurityTransitions.ApplyAsync(connection, userId, action,
+                        zoneId, deviceId, roomId, automatic, body, severity, token);
+                    lastNetworkNotice = $"Local SQL: {result.Message}";
+                    if (result.Notified)
+                        NotificationService.NotifyNotificationsChanged(userId);
+                }
             }
-            catch (SqlException ex)
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is SqlException or TimeoutException or IOException or InvalidOperationException)
             {
-                ReportError(ex, reportErrors);
+                lastNetworkNotice = ex.Message;
             }
-            RefreshSecurity(reportErrors);
-            return succeeded;
+            finally
+            {
+                if (CanUpdate)
+                {
+                    try
+                    {
+                        var latest = await repository.LoadForUserAsync(userId, cancellationToken: token);
+                        if (CanUpdate)
+                            ApplySnapshot(latest);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                    catch (SqlException)
+                    {
+                        MarkStale();
+                    }
+                }
+                commandPending = false;
+                if (CanUpdate)
+                {
+                    UpdateCommandButtons();
+                    RenderZones();
+                    UpdateTimers();
+                    UpdateNetworkSubtitle();
+                }
+            }
         }
 
         private async void SendManualAlert_Click(object? sender, EventArgs e)
         {
-            if (IsDisposed || Disposing)
+            if (!CanUpdate || commandPending)
                 return;
-
-            var activeZone = snapshot?.Zones.FirstOrDefault(z => !z.IsSecure || z.Door is "Open" or "Unlocked")
-                ?? snapshot?.Zones.FirstOrDefault();
-
-            AlarmState state = snapshot?.Alarm.State ?? AlarmState.Disarmed;
-            string zoneLabel = activeZone?.Name ?? "System";
-            string severity = state == AlarmState.Triggered ? "Critical" : "Warning";
-            string alertMessage = state == AlarmState.Triggered
-                ? $"Security alarm triggered in {zoneLabel}."
-                : $"Manual security alert issued for {zoneLabel} (Alarm: {state}).";
-
-            sendAlertButton.Enabled = false;
-            try
+            using var dialog = new Form
             {
-                NetworkSendResult result = await PublishSecurityAlertAsync(new SecurityAlertPayload(
-                    Title: $"Security Alert — {zoneLabel}",
-                    Message: alertMessage,
-                    Severity: severity,
-                    EventType: state == AlarmState.Triggered ? "AlarmTriggered" : "SecurityAlert",
-                    Action: "MANUAL_ALERT",
-                    ZoneId: activeZone?.Id,
-                    ZoneName: activeZone?.Name,
-                    Status: state.ToString()));
-
-                if (!IsDisposed && !Disposing && !result.Sent)
-                {
-                    MessageBox.Show(
-                        this,
-                        result.ErrorMessage ?? "Could not send security alert because the server is not connected.",
-                        "Security Networking",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                }
-            }
-            finally
-            {
-                if (!IsDisposed && !Disposing)
-                    sendAlertButton.Enabled = true;
-            }
+                Text = "Manual security alert", ClientSize = new Size(430, 156),
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false
+            };
+            var message = new TextBox { Bounds = new Rectangle(16, 14, 398, 58), Multiline = true,
+                MaxLength = 250, AccessibleName = "Alert message" };
+            var severity = new ComboBox { Bounds = new Rectangle(16, 96, 118, 28),
+                DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Alert severity" };
+            severity.Items.AddRange(["Info", "Warning", "Critical"]);
+            severity.SelectedIndex = 1;
+            var send = new Button { Text = "Send", Bounds = new Rectangle(240, 96, 78, 30), Enabled = false,
+                DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Cancel", Bounds = new Rectangle(330, 96, 84, 30),
+                DialogResult = DialogResult.Cancel };
+            message.TextChanged += (_, _) => send.Enabled = !string.IsNullOrWhiteSpace(message.Text);
+            dialog.Controls.AddRange([message, severity, send, cancel]);
+            dialog.AcceptButton = send;
+            dialog.CancelButton = cancel;
+            WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(dialog, popup: true);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                await RunTransitionAsync("MANUAL_ALERT", body: message.Text.Trim(), severity: (string)severity.SelectedItem!);
         }
 
-        private async Task<NetworkSendResult> PublishSecurityAlertAsync(SecurityAlertPayload alert)
+        private async void OpenZoneSettings(object? sender, EventArgs e)
         {
-            NetworkSendResult result = await SecurityNetworkingService.Instance.SendSecurityAlertAsync(alert);
-            if (result.Sent && CanUpdate)
-                RefreshSecurity(reportErrors: false);
-            UiThreadHelper.RunSafe(this, () =>
+            if (!CanUpdate || snapshot is null || commandPending)
+                return;
+            try
             {
-                lastNetworkNotice = result.Sent
-                    ? $"Server confirmed alert at {DateTime.Now:HH:mm:ss}"
-                    : (alert.Action == "MANUAL_ALERT" ? "" : "Saved locally. ") + (result.ErrorMessage ?? "Server disconnected");
-                UpdateNetworkSubtitle();
-            });
-            return result;
+                using var rooms = await DatabaseHelper.ExecuteQueryAsync("""
+                    SELECT R.RoomID,R.RoomName,Z.ZoneID FROM dbo.Rooms R
+                    LEFT JOIN dbo.SecurityZones Z ON Z.RoomID=R.RoomID
+                    WHERE R.UserID=@UserID ORDER BY R.RoomName,R.RoomID;
+                    """, securityToken, new SqlParameter("@UserID", sessionUserId));
+                if (!CanUpdate)
+                    return;
+                cameraMenu?.Dispose();
+                var menu = cameraMenu = new ContextMenuStrip();
+                foreach (DataRow room in rooms.Rows)
+                {
+                    int roomId = room.Field<int>("RoomID");
+                    string name = room.Field<string>("RoomName")!;
+                    if (room.Field<int?>("ZoneID") is int zoneId)
+                    {
+                        var item = new ToolStripMenuItem(name);
+                        item.DropDownItems.Add("Edit description", null, async (_, _) =>
+                        {
+                            using var dialog = new Form { Text = "Zone Description", ClientSize = new Size(390, 113),
+                                FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent };
+                            var input = new TextBox { Left = 14, Top = 14, Width = 360, MaxLength = 250,
+                                AccessibleName = "Zone description",
+                                Text = snapshot?.Zones.FirstOrDefault(z => z.Id == zoneId)?.Description ?? "" };
+                            var ok = new Button { Text = "Save", Left = 282, Top = 58, Width = 90, DialogResult = DialogResult.OK };
+                            dialog.Controls.AddRange([input, ok]);
+                            dialog.AcceptButton = ok;
+                            WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(dialog, popup: true);
+                            if (dialog.ShowDialog(this) == DialogResult.OK)
+                                await RunTransitionAsync("ZONE_EDIT", zoneId: zoneId, body: input.Text.Trim());
+                        });
+                        item.DropDownItems.Add("Remove empty zone", null,
+                            async (_, _) => await RunTransitionAsync("ZONE_REMOVE", zoneId: zoneId));
+                        menu.Items.Add(item);
+                    }
+                    else
+                        menu.Items.Add($"Configure zone · {name}", null, async (_, _) => await RunTransitionAsync("ZONE_ADD", roomId: roomId));
+                }
+                foreach (var device in snapshot.Devices.Where(d => d.Capability == "Lock"))
+                {
+                    var item = new ToolStripMenuItem($"{device.Room} / {device.Name} · " +
+                        (!device.IsOnline ? "Offline" : !device.IsOn ? "Off" : device.Observation ?? "Status unknown"));
+                    item.Enabled = device.Available && device.ZoneId.HasValue;
+                    item.DropDownItems.Add("Simulate lock", null, async (_, _) => await RunTransitionAsync("LOCK", deviceId: device.Id));
+                    item.DropDownItems.Add("Simulate unlock", null, async (_, _) => await RunTransitionAsync("UNLOCK", deviceId: device.Id));
+                    menu.Items.Add(item);
+                }
+                if (menu.Items.Count == 0)
+                    menu.Items.Add("No rooms configured").Enabled = false;
+                ThemeManager.StyleMenu(menu);
+                menu.Show(zoneSettings, new Point(0, zoneSettings.Height));
+            }
+            catch (OperationCanceledException) { }
+            catch (SqlException ex)
+            {
+                if (CanUpdate)
+                    ReportError(ex, false);
+            }
         }
 
         private void OnNetworkCameraUpdate(DeviceUpdatePayload update)
         {
             UiThreadHelper.RunSafe(this, () =>
             {
-                if (CanUpdate && snapshot?.Cameras.Any(camera => camera.Id == update.DeviceId) == true)
+                if (CanUpdate)
                     RefreshSecurity(reportErrors: false);
             });
         }
@@ -609,7 +635,7 @@ namespace WinFormsApp2.UserControls
                 bool isCritical = alert.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase) ||
                     alert.EventType.Equals("AlarmTriggered", StringComparison.OrdinalIgnoreCase);
 
-                if (isCritical)
+                if (isCritical && alert.EventType != "AlarmTriggered")
                 {
                     string details = string.IsNullOrWhiteSpace(alert.ZoneName)
                         ? alert.Message
@@ -628,6 +654,7 @@ namespace WinFormsApp2.UserControls
             {
                 if (isConnected)
                     lastNetworkNotice = null;
+                if (CanUpdate) RefreshSecurity(reportErrors: false);
                 UpdateNetworkSubtitle();
             });
         }
@@ -648,9 +675,13 @@ namespace WinFormsApp2.UserControls
 
             bool connected = SecurityNetworkingService.Instance.IsConnected;
             string? error = SecurityNetworkingService.Instance.LastConnectionError;
-            string statusPart = connected ? "Live server connected" : "Server offline (Local DB)";
+            string statusPart = stale ? "SQL unavailable · Stale" :
+                connected ? "Authenticated TCP" : "Local SQL";
+            string coverage = snapshot is { } current
+                ? $" · {current.Devices.Count} security devices · {current.Cameras.Count(c => c.IsOnline && c.IsOn)} cameras on"
+                : "";
 
-            SetText(lblSubtitle, $"Monitor home security · {statusPart}");
+            SetText(lblSubtitle, $"Simulated security · {statusPart}{coverage}");
 
             string fullTip = connected
                 ? string.IsNullOrWhiteSpace(lastNetworkNotice)
@@ -660,6 +691,8 @@ namespace WinFormsApp2.UserControls
                     ? "Not connected to Smart Home Server. Local database features remain active."
                     : $"Server offline · {error}";
 
+            if (!string.IsNullOrWhiteSpace(lastNetworkNotice))
+                fullTip = lastNetworkNotice;
             if (tips.GetToolTip(lblSubtitle) != fullTip)
                 tips.SetToolTip(lblSubtitle, fullTip);
         }
@@ -676,17 +709,18 @@ namespace WinFormsApp2.UserControls
             }
 
             refreshing = true;
-            _ = LoadSnapshotAsync(sessionUserId, reportErrors);
+            _ = LoadSnapshotAsync(sessionUserId, commandVersion, reportErrors);
         }
 
-        private async Task LoadSnapshotAsync(int userId, bool reportErrors)
+        private async Task LoadSnapshotAsync(int userId, int version, bool reportErrors)
         {
             SecuritySnapshot? next = null;
             SqlException? failure = null;
             try
             {
-                next = await Task.Run(() => repository.LoadForUser(userId)).ConfigureAwait(false);
+                next = await repository.LoadForUserAsync(userId, cancellationToken: securityToken).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) { return; }
             catch (SqlException ex)
             {
                 failure = ex;
@@ -703,13 +737,16 @@ namespace WinFormsApp2.UserControls
                     bool pending = refreshPending;
                     bool reportNext = reportPending;
                     refreshPending = reportPending = false;
-                    if (!CanUpdate)
+                    if (!CanUpdate || version != commandVersion || commandPending)
                         return;
 
                     if (pending)
                         RefreshSecurity(reportNext || reportErrors);
                     else if (failure is not null)
-                        ReportError(failure, reportErrors);
+                    {
+                        MarkStale();
+                        ReportError(failure, false);
+                    }
                     else if (next is not null)
                         ApplySnapshot(next);
                 }).ConfigureAwait(false);
@@ -719,6 +756,31 @@ namespace WinFormsApp2.UserControls
             }
         }
 
+        private void MarkStale()
+        {
+            stale = true;
+            lastNetworkNotice = "SQL unavailable. Displayed values are the last saved snapshot.";
+            UpdateNetworkSubtitle();
+            UpdateTimers();
+            UpdateCommandButtons();
+            RenderAlarm();
+            RenderZones();
+        }
+
+        private void UpdateCommandButtons()
+        {
+            bool ready = snapshot is not null && !commandPending && !stale;
+            btnArm.Enabled = ready && snapshot!.Alarm.State == AlarmState.Disarmed &&
+                snapshot.Devices.Any(d => d.Available && d.ZoneId.HasValue && d.Capability is "Door" or "Motion");
+            btnDisarm.Enabled = ready && snapshot!.Alarm.State != AlarmState.Disarmed;
+            chkAutoSim.Enabled = ready;
+            cameraList.Enabled = ready && snapshot!.Cameras.Count > 0;
+            sendAlertButton.Enabled = ready && snapshot!.Zones.Count > 0;
+            btnsystem.Enabled = ready && diagnosticRun is null;
+            zoneSettings.Enabled = ready;
+            alarmActions.Enabled = ready && snapshot!.Alarm.State == AlarmState.Triggered;
+        }
+
         private void ApplySnapshot(SecuritySnapshot current)
         {
             var old = snapshot;
@@ -726,11 +788,9 @@ namespace WinFormsApp2.UserControls
             updating = true;
             try
             {
-                btnArm.Enabled = current?.Alarm.State == AlarmState.Disarmed;
-                btnDisarm.Enabled = current is not null && current.Alarm.State != AlarmState.Disarmed;
-                chkAutoSim.Enabled = current is not null;
-                chkAutoSim.Checked = current?.Alarm.AutoSimulate == true;
-                cameraList.Enabled = current?.Cameras.Count > 0;
+                stale = false;
+                chkAutoSim.Checked = current.Alarm.AutoSimulate;
+                UpdateCommandButtons();
                 btnsystem.Enabled = current is not null && diagnosticRun is null;
             }
             finally
@@ -741,6 +801,11 @@ namespace WinFormsApp2.UserControls
             UpdateTimers();
             RenderAlarm();
             RenderZones();
+            tips.SetToolTip(lblStatZones, $"{current.Devices.Count} security devices · " +
+                $"{current.Devices.Count(d => d.IsOnline)} online · {current.Devices.Count(d => !d.IsOnline)} offline · " +
+                $"{current.Devices.Count(d => d.Capability == "Lock")} locks · " +
+                $"{current.Devices.Count(d => d.Capability == "Motion")} motion sensors · " +
+                $"{current.Devices.Count(d => d.Capability == "Door")} contact sensors.");
             if (old is null || old.Health != current.Health || old.TodayEvents != current.TodayEvents ||
                 old.TodayAlerts != current.TodayAlerts)
                 RenderHealth();
@@ -754,21 +819,28 @@ namespace WinFormsApp2.UserControls
             AlarmState? state = snapshot?.Alarm.State;
             Color color = state switch { AlarmState.Disarmed => Good, AlarmState.Armed => Warning,
                 AlarmState.Triggered => Danger, _ => Muted };
-            string status = state?.ToString() ?? "Unavailable";
+            string status = stale ? "Stale · SQL unavailable" : snapshot is { Zones.Count: 0 } &&
+                state == AlarmState.Disarmed ? "Unconfigured" : snapshot?.Alarm.Acknowledged == true
+                    ? "Alarm acknowledged" : state == AlarmState.Triggered ? "Alarm active" : state?.ToString() ?? "Unavailable";
             SetText(lblAlarmState, status);
             SetText(lblStatAlarm, status);
             lblAlarmState.ForeColor = lblStatAlarm.ForeColor = color;
             SetText(lblAlarmHint, state switch
             {
-                AlarmState.Armed => "Monitoring. Motion or an open door can trigger the alarm.",
-                AlarmState.Triggered => "Alarm triggered. Press Disarm to clear it.",
-                AlarmState.Disarmed => "System is not monitoring. Press Arm to start.",
+                AlarmState.Armed => "Simulated monitoring uses powered, online sensors in configured zones.",
+                AlarmState.Triggered => "Simulated alarm. Use Alarm to acknowledge or clear it.",
+                AlarmState.Disarmed => "Monitoring is off. Arm after configuring an eligible sensor.",
                 _ => UserSession.IsLoggedIn ? "Security data is unavailable." : "Sign in to view security status."
             });
 
             if (state != AlarmState.Triggered)
             {
                 shownAlarm = null;
+                alarmPopup?.Close();
+                return;
+            }
+            if (snapshot?.Alarm.Acknowledged == true)
+            {
                 alarmPopup?.Close();
                 return;
             }
@@ -807,7 +879,7 @@ namespace WinFormsApp2.UserControls
             var zones = snapshot?.Zones ?? [];
             int pages = (zones.Count + cards.Length - 1) / cards.Length;
             pageIndex = Math.Clamp(pageIndex, 0, Math.Max(0, pages - 1));
-            zonePager.Visible = pages > 1;
+            zonePager.Visible = true;
             previous.Enabled = pageIndex > 0;
             next.Enabled = pageIndex + 1 < pages;
             pageNumber.Text = $"{pageIndex + 1} / {pages}";
@@ -830,30 +902,39 @@ namespace WinFormsApp2.UserControls
                 var zoneCameras = snapshot?.Cameras.Where(camera => camera.ZoneId == zone?.Id && zone is not null).ToArray() ?? [];
                 bool moving = zone?.MotionTime is { } time && time >= DateTime.Now.AddSeconds(-6) && time <= DateTime.Now;
                 string door = zone?.Door ?? "Unknown";
-                bool alert = moving || door is "Open" or "Unlocked" || zone?.IsSecure == false;
+                var sensorsHere = snapshot?.Devices.Where(d => zone is not null && d.ZoneId == zone.Id &&
+                    d.Capability is "Door" or "Motion").ToArray() ?? [];
+                bool alert = moving || door == "Open";
+                bool observed = zone?.DoorTime.HasValue == true || zone?.MotionTime.HasValue == true;
+                bool monitored = snapshot?.Alarm.State is AlarmState.Armed or AlarmState.Triggered &&
+                    sensorsHere.Any(d => d.Available);
                 SetText(statuses[i], moving ? "Motion" : door == "Open" ? "Door open" :
-                    door == "Unlocked" ? "Unlocked" : zone is null ? "Unavailable" : alert ? "Zone alert" : "Secure");
-                statuses[i].ForeColor = alert ? Warning : zone is null ? Muted : Good;
-                SetText(online[i], zone is null ? "—" : alert ? "● Alert" : "● Monitored");
-                online[i].ForeColor = alert ? Danger : zone is null ? Muted : Good;
+                    sensorsHere.Length == 0 ? "No sensors configured" :
+                    !sensorsHere.Any(d => d.Available) ? "Sensors unavailable" :
+                    !observed ? "No sensor observations" : "No current alert");
+                statuses[i].ForeColor = alert ? Warning : observed ? Good : Muted;
+                SetText(online[i], monitored ? "Monitored (simulated)" : "Not monitored");
+                online[i].ForeColor = monitored ? Good : Muted;
                 SetText(counts[i], $"{zoneCameras.Length} cameras");
-                SetText(sensors[i], zone is null ? "—" : "Simulated controls");
+                SetText(sensors[i], $"{sensorsHere.Count(d => d.Available)} of {sensorsHere.Length} sensors ready");
                 motions[i].Tag = doors[i].Tag = cameras[i].Tag = resets[i].Tag = zone;
-                motions[i].Enabled = doors[i].Enabled = resets[i].Enabled = zone is not null;
+                motions[i].Enabled = !commandPending && !stale && sensorsHere.Any(d => d.Available && d.Capability == "Motion");
+                doors[i].Enabled = !commandPending && !stale && sensorsHere.Any(d => d.Available && d.Capability == "Door");
+                resets[i].Enabled = !commandPending && !stale && zone is not null;
                 SetText(motions[i], moving ? "Motion\nDetected" : "Simulate\nMotion");
                 SetText(doors[i], $"Door\n{door}");
                 int active = zoneCameras.Count(camera => camera.IsOn && camera.IsOnline);
                 SetText(cameras[i], zoneCameras.Length > 1 ? $"Cameras\n{active} on" :
                     zoneCameras.Length == 0 ? "No\nCamera" : !zoneCameras[0].IsOnline ? "Camera\nOffline" :
                     active > 0 ? "Camera\nOn" : "Camera\nOff");
-                cameras[i].Enabled = zoneCameras.Length > 0;
+                cameras[i].Enabled = !commandPending && !stale && zoneCameras.Length > 0;
                 motions[i].BackColor = moving ? Color.FromArgb(150, 92, 20) : Tile;
                 doors[i].BackColor = door == "Open" ? Color.FromArgb(150, 92, 20) : Tile;
                 cameras[i].BackColor = active > 0 ? Color.FromArgb(124, 77, 255) : Tile;
                 if (tips.GetToolTip(doors[i]) is null or "")
                     tips.SetToolTip(doors[i], "Simulate opening or closing this door.");
                 if (tips.GetToolTip(resets[i]) is null or "")
-                    tips.SetToolTip(resets[i], "Simulate clearing this zone and closing its door.");
+                    tips.SetToolTip(resets[i], "Clear simulated observations without changing a door or lock.");
             }
         }
 
@@ -882,7 +963,7 @@ namespace WinFormsApp2.UserControls
                     bool userAction = item.Type is "AlarmArmed" or "AlarmDisarmed" ||
                         item.Type == "Camera" && item.Description.StartsWith("Camera turned ", StringComparison.Ordinal);
                     string source = item.Simulated ? "Simulated" : item.FromNetwork ? "Network" : userAction ? "User action" : "Unspecified";
-                    int index = historyGrid.Rows.Add(item.Time.ToString("g"), detail, item.Zone, item.Severity, source);
+                    int index = historyGrid.Rows.Add(item.Time.ToString("g"), detail, item.Zone, item.Severity, source, item.Device ?? "—", item.Type);
                     historyGrid.Rows[index].Tag = item.Id;
                 }
             }

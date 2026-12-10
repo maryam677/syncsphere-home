@@ -192,8 +192,12 @@ internal sealed class EnergyConsumptionSimulator(int userId)
     internal static int EstimateWatts(string deviceType) => EnergyPowerModel.Normalize(deviceType) switch
     {
         "LIGHTING" or "LIGHT" or "SMART LIGHT" or "BULB" or "SMART BULB" or "LED" => 9,
-        "CAMERA" or "SECURITY CAMERA" or "SMART CAMERA" or "SECURITY" => 8,
-        "LOCK" or "SMART LOCK" or "DOOR LOCK" or "SMART DOOR LOCK" or "SMOKE DETECTOR" or "MOTION SENSOR" => 2,
+        "CAMERA" or "SECURITY CAMERA" or "SMART CAMERA" or "IP CAMERA" or "SECURITY" => 8,
+        "LOCK" or "SMART LOCK" or "DOOR LOCK" or "SMART DOOR LOCK" or
+        "SMOKE DETECTOR" or "SMOKE ALARM" or "MOTION SENSOR" or "SMART MOTION SENSOR" or "PIR SENSOR" or
+        "MOTION DETECTOR" or "DOOR SENSOR" or "WINDOW SENSOR" or "DOOR WINDOW SENSOR" or "CONTACT SENSOR" or
+        "DOOR AND WINDOW SENSOR" or "DOOR CONTACT SENSOR" or "WINDOW CONTACT SENSOR" => 2,
+        "ALARM" or "SECURITY ALARM" or "SIREN" => 8,
         "TV" or "SMART TV" or "TELEVISION" or "ENTERTAINMENT" => 100,
         "AC" or "SMART AC" or "AIR CONDITIONER" or "SMART AIR CONDITIONER" => 1200,
         "TEMPERATURE" or "THERMOSTAT" or "SMART THERMOSTAT" or "CLIMATE" => 5,

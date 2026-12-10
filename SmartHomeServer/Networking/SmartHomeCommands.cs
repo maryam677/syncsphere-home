@@ -293,6 +293,9 @@ internal sealed class SmartHomeCommands(string connectionString)
     private async Task<DomainResult> SecurityAsync(int userId, string requestId, JsonElement request,
         CancellationToken token)
     {
+        if (OptionalBoolean(request, "transition") == true)
+            return await ApplySecurityTransitionAsync(userId, requestId, request, token).ConfigureAwait(false);
+
         int? zoneId = PositiveId(request, "zoneId");
         int? deviceId = PositiveId(request, "deviceId");
         string? zoneName = OptionalText(request, "zoneName", 100);
@@ -402,7 +405,7 @@ internal sealed class SmartHomeCommands(string connectionString)
                 zoneName = reader.GetString(1);
             }
         }
-        bool notificationSaved = await AddNotificationAsync(connection, transaction, userId,
+        bool notificationSaved = manual && await AddNotificationAsync(connection, transaction, userId,
             "Security", title, body, token).ConfigureAwait(false);
         await transaction.CommitAsync(token).ConfigureAwait(false);
         return new DomainResult(manual ? "Manual security alert saved." : "Saved security state verified.", new
@@ -410,6 +413,39 @@ internal sealed class SmartHomeCommands(string connectionString)
             type = "SECURITY_ALERT", requestId, success = true, title, message = body, severity,
             eventType, action, zoneId, zoneName, deviceId, status, timestamp = DateTimeOffset.UtcNow,
             persistedToDatabase = true, persistedToNotifications = notificationSaved
+        });
+    }
+
+    private async Task<DomainResult> ApplySecurityTransitionAsync(int userId, string requestId,
+        JsonElement request, CancellationToken token)
+    {
+        string action = RequiredText(request, "action", 24).ToUpperInvariant();
+        string severity = (OptionalText(request, "severity", 20) ?? "Warning").ToUpperInvariant() switch
+        {
+            "INFO" => "Info", "WARNING" => "Warning", "CRITICAL" => "Critical",
+            _ => throw new DomainRequestException("Invalid security severity.")
+        };
+        await using var connection = await OpenAsync(token).ConfigureAwait(false);
+        SecurityChange change;
+        try
+        {
+            change = await SecurityTransitions.ApplyAsync(connection, userId, action, PositiveId(request, "zoneId"),
+                PositiveId(request, "deviceId"), PositiveId(request, "roomId"),
+                OptionalBoolean(request, "automatic") == true, OptionalText(request, "message", 250), severity, token)
+                .ConfigureAwait(false);
+        }
+        catch (SqlException ex) when (ex.Number is 50003 or 50005)
+        {
+            throw new DomainRequestException(ex.Message);
+        }
+        string confirmation = change.Type == "SecurityAlert" && change.Changed
+            ? "Manual security alert saved." : change.Message;
+        return new DomainResult(confirmation, new
+        {
+            type = "SECURITY_EVENT", requestId, title = "Simulated security", message = change.Message,
+            severity = change.Severity, eventType = change.Type, action, zoneId = change.ZoneId,
+            zoneName = change.Room, deviceId = change.DeviceId, timestamp = DateTimeOffset.UtcNow,
+            persistedToDatabase = change.Changed, persistedToNotifications = change.Notified
         });
     }
 

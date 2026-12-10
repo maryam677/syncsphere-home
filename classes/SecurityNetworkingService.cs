@@ -552,6 +552,10 @@ namespace WinFormsApp2.classes
                 PersistedToNotifications: persistedNotification);
 
             SafeInvoke(SecurityAlertReceived, payload);
+            if (eventType == "Camera" && deviceId.HasValue && message.Action is "CAMERA_ON" or "CAMERA_OFF")
+                SafeInvoke(DeviceUpdateReceived, new DeviceUpdatePayload(deviceId, null, zoneName, null,
+                    message.Action == "CAMERA_ON", null, message.Action, null, rawText, timestamp,
+                    message.RequestId, PersistedToDatabase: true, PersistedToNotifications: persistedNotification));
         }
 
         private async Task HandleBroadcastAsync(NetworkMessage message)
