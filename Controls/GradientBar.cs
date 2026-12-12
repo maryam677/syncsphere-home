@@ -29,6 +29,7 @@ namespace WinFormsApp2.Controls
         internal event EventHandler? ColorPreviewChanged;
         internal event EventHandler? PickCanceled;
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Color PickedColor { get; private set; } = Color.FromArgb(124, 58, 237);
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]

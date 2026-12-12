@@ -1,9 +1,13 @@
+using System.ComponentModel;
+
 namespace WinFormsApp2.Popups;
 
 public partial class AddRoomForm : Form
 {
     private readonly int? roomId;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string RoomName { get; private set; } = string.Empty;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string RoomType { get; private set; } = string.Empty;
 
     public AddRoomForm()

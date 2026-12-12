@@ -425,7 +425,7 @@ namespace WinFormsApp2.Forms
             var client = TcpClientService.Instance;
             bool connected = client.IsConnected;
             bool canAuthenticate = CanAuthenticate();
-            lblConnectionStatus.Text = $"? {client.ConnectionStatus}";
+            lblConnectionStatus.Text = $"● {client.ConnectionStatus}";
             lblConnectionStatus.ForeColor = client.IsAuthenticated ? Color.FromArgb(49, 227, 128) :
                 connected ? Color.Gold : Color.FromArgb(235, 87, 87);
 
