@@ -36,7 +36,7 @@ namespace WinFormsApp2.classes
         public bool IsAuthenticated => IsConnected && _stream is { } stream &&
             ReferenceEquals(stream, Volatile.Read(ref _authenticatedStream));
         public string ConnectionStatus => IsAuthenticated ? "Authenticated" :
-            IsConnected ? "Connected ? authentication required" : "Disconnected";
+            IsConnected ? "Connected — authentication required" : "Disconnected";
 
         public static bool IsLoopbackAddress(string address) =>
             IPAddress.TryParse(address.Trim(), out var ip) && IPAddress.IsLoopback(ip);

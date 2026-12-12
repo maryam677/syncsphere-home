@@ -1,8 +1,38 @@
 # SyncSphere Smart Home
 
-SyncSphere is a CS312 Windows desktop project for managing a simulated smart home. A Windows Forms client brings together rooms, devices, lighting, energy, automation, security, and notifications. A separate Windows Forms server demonstrates concurrent TCP connections, account authentication, and live updates between client instances.
+**Project Name:** SyncSphere Smart Home (CS312 – Modern Development Tools Final Integrated Project, Team 15)
 
-## Application features
+**Project Description:** SyncSphere is a CS312 Windows Forms desktop solution for managing a simulated smart home. The desktop client integrates user authentication, rooms, devices, lighting, energy analytics and reporting, background automation, security monitoring, and notifications backed by SQL Server LocalDB via ADO.NET. A companion Windows Forms TCP server demonstrates concurrent multi-client connections, socket-level authentication, server broadcasts, and real-time synchronization across connected client instances.
+
+## A. Problem Definition & Requirements
+
+### Problem Definition
+Modern households often manage smart lights, climate devices, entertainment appliances, energy monitors, and security sensors through disconnected tools that lack unified control, real-time synchronization across multiple sessions, automated scheduling, and clear visibility into energy usage and safety alerts. Without a centralized, database-backed desktop platform and a concurrent network server, device state changes, alerts, and energy metrics cannot stay consistent across users and views, and long-running background operations (such as report generation, telemetry simulation, and schedule execution) risk freezing the user interface.
+
+### Project Objectives
+- Provide a unified, responsive Windows Forms GUI for managing rooms, smart devices, lighting, energy consumption, automation routines, security zones, and notifications.
+- Persist all accounts, devices, rooms, schedules, energy readings, security events, and notifications in SQL Server LocalDB using parameterized ADO.NET (`Microsoft.Data.SqlClient`) queries and ACID transactions.
+- Ensure responsive UI execution through explicit multithreading (`Thread`, `AutoResetEvent`, `lock`) and asynchronous programming (`async`/`await`, `Task.Run`, `IProgress<T>`, `CancellationToken`, `PeriodicTimer`), safely marshaling updates to the UI thread (`InvokeRequired`/`BeginInvoke`).
+- Enable real-time multi-client synchronization and server-to-client broadcasting over TCP sockets using newline-delimited UTF-8 JSON frames.
+- Visualize device activity, energy trends, battery health, and lighting levels with custom GDI+ graphics, DataGridViews, and data binding.
+
+### Target Users & Main Actors
+- **Homeowner / Resident (Primary Client User):** Registers and signs in, organizes rooms and smart devices, toggles quick controls, adjusts lighting brightness/color/presets, monitors energy usage and Eco Mode savings, runs cancellable energy reports, configures automation routines/rules/schedules, arms/disarms simulated security zones, and manages notifications and account preferences.
+- **System Administrator / Server Operator:** Starts and stops the standalone TCP server (`SmartHomeServer`), monitors connected client sockets and activity logs, and sends system-wide broadcast announcements to connected clients.
+- **Automated Background Workers (System Actors):** Background threads and timers (`AutomationEngine`, `EnergyConsumptionSimulator`, `EnergyReportService`) that evaluate due schedules, record simulated interval readings, and aggregate reports without blocking the UI.
+
+### Main Functional Requirements
+1. **Authentication & Account Management:** Register accounts with PBKDF2-SHA256 salted password hashes, sign in with Remember Me support, edit profile details, change password, and configure notification preferences and theme (Dark / Light / System Default).
+2. **Rooms & Devices Management:** Create, edit, and delete rooms and devices with dependency-checked transactional cleanup; search and filter devices by room and online status; toggle device power locally or via the TCP server.
+3. **Lighting Control & Visualization:** Filter lights by room, control individual lights or whole-room groups, adjust brightness and RGB colors with custom GDI+ controls, apply presets (`Night`, `Relax`), and inspect lighting activity in a data-bound `DataGridView`.
+4. **Energy Monitoring, Eco Mode & Reporting:** Track daily/monthly usage, peak hours, room energy tables, top consumers, solar/battery metrics, and GDI+ charts; toggle Eco Mode to reduce simulated power draw and record savings; generate cancellable multi-stage energy reports with progress reporting and CSV export.
+5. **Automation & Scheduling:** Create routines, actions, schedules, rules, and temperature triggers; start/stop the background worker thread, queue manual runs, execute all enabled routines in a cancellable batch, and monitor live thread counters and logs.
+6. **Security Center & Notifications:** Arm/disarm monitoring, configure security zones, simulate motion/door/lock/camera events, acknowledge or clear alarms, run health diagnostics, view event history in a `DataGridView`, receive real-time alerts and server broadcasts, and mark/delete/clear notifications without deleted-item replay.
+7. **TCP Networking & Multi-Client Sync:** Connect to `SmartHomeServer` over TCP (`127.0.0.1:5000`), authenticate socket sessions, send `PING` and text messages, inspect connection status and logs in **Network Connection**, and synchronize device/lighting/security/notification updates across multiple client windows signed into the same account.
+
+## B. Technical Documentation
+
+### Main Project Modules & Features
 
 | Area | Implemented features |
 | --- | --- |
@@ -14,7 +44,7 @@ SyncSphere is a CS312 Windows desktop project for managing a simulated smart hom
 | Security and notifications | Arm or disarm security, simulate zone events, view alarm history and system health, and review notifications from the bell or Notifications page. |
 | Accounts and networking | Register, sign in, manage account details, and use Network Connection to inspect status, ping the server, or reconnect. The server displays its client list and activity log and can send broadcasts. |
 
-## Architecture and technologies
+### Technologies Used
 
 | Component | Responsibility |
 | --- | --- |
@@ -22,9 +52,9 @@ SyncSphere is a CS312 Windows desktop project for managing a simulated smart hom
 | [SmartHomeServer](SmartHomeServer/SmartHomeServer.csproj) | Server GUI and TCP listener. It manages concurrent connections, authenticates socket sessions, executes supported domain commands against LocalDB, and publishes updates. |
 | [SmartHomeDB](Database/SmartHomeDB_Complete.sql) | Shared SQL Server LocalDB database for accounts, rooms, devices, lighting history, automation, energy, security, and notifications. |
 
-[SmartHome.sln](SmartHome.sln) builds both applications. Both target `net9.0-windows` and use C#, Windows Forms, and `Microsoft.Data.SqlClient` 6.1.3. Networking uses .NET TCP sockets and UTF-8 JSON. The UI uses WinForms controls and custom drawing. The standalone solution under `SecuritySource/` is separate from the main build, which links selected security classes.
+[SmartHome.sln](SmartHome.sln) builds both applications. Both target `net9.0-windows` and use C#, Windows Forms, GDI+ custom painting (`Graphics`, `LinearGradientBrush`, `GraphicsPath`), ADO.NET (`Microsoft.Data.SqlClient` 6.1.3 with parameterized SQL and `SqlTransaction` Commit/Rollback), `DataGridView` and `DataSource` data binding, and .NET TCP sockets with newline-delimited UTF-8 JSON. The standalone solution under `SecuritySource/` is separate from the main build, which links selected security classes.
 
-### Multithreading
+### Description of Multithreading & Asynchronous Programming Features
 
 [AutomationEngine](classes/AutomationEngine.cs) starts an explicit background `Thread` for scheduled work and can start an on-demand thread for manual work. It uses an `AutoResetEvent` to wake the scheduler and locks to protect lifecycle and shared state. Cancellation reaches active workers, and the monitor can show that workers are still finishing after a stop request. WinForms updates from background work are marshaled to the UI thread using `InvokeRequired` and `BeginInvoke`, including through [UiThreadHelper](classes/UiThreadHelper.cs).
 
@@ -32,7 +62,9 @@ SyncSphere is a CS312 Windows desktop project for managing a simulated smart hom
 
 The server asynchronously accepts connections and runs a receive loop per client. The client uses asynchronous connect, send, receive, and reply handling. Cancellation tokens support shutdown and cancellation of operations. The dashboard refresh loads data in stages. [EnergyReportService](classes/EnergyReportService.cs) combines asynchronous data access with `Task.Run` for aggregation and CSV generation and reports progress through `IProgress<T>`. [EnergyConsumptionSimulator](classes/EnergyConsumptionSimulator.cs) uses a `PeriodicTimer` to record simulated usage.
 
-### TCP networking
+### Description of Network Application Features
+
+#### TCP Networking & Protocol
 
 The server listens on IPv4 and supports multiple clients on one port. Messages are UTF-8 JSON framed by newlines. The protocol includes `WELCOME`, `PING`/`PONG`, `MESSAGE`, `BROADCAST`, `AUTH`, and domain requests such as `DEVICE_CONTROL`, `DEVICE_UPDATE`, `LIGHTING_CONTROL`, `SECURITY_EVENT`, and `SECURITY_ALERT`. The client correlates domain replies by request ID. Send locks serialize writes to each connection, and server broadcast writes can run concurrently across connections. Successful domain changes can send updates to other authenticated connections for the same account. The server console broadcast goes to all connected clients.
 
@@ -49,7 +81,7 @@ Domain requests require an authenticated connection. Server handlers use the bou
 - SQL Server Management Studio (SSMS) or the `sqlcmd` command-line utility.
 - Access to NuGet for package restore and an available TCP port 5000.
 
-## Set up LocalDB and install the database
+### Database Setup Instructions
 
 Run database setup, the server, and both clients under the same Windows account. Both executables use Windows integrated authentication with `(localdb)\MSSQLLocalDB` and expect the database name `SmartHomeDB`.
 
@@ -79,16 +111,22 @@ Run database setup, the server, and both clients under the same Windows account.
 
 4. Create a demo account in the client. The sample account `student@example.com` has a placeholder password hash. On the login screen choose **Create Account**, use a new email and a password of at least eight characters, confirm the password, and accept the terms. Plan to create a room and devices under that account for the demo.
 
-## Build and run
+### Build & Run Instructions
 
-From PowerShell at the repository root, restore and build both applications.
+From PowerShell at the repository root, restore and build both applications (or open [SmartHome.sln](SmartHome.sln) in Visual Studio 2022 and build the solution).
 
 ```powershell
 dotnet restore SmartHome.sln
 dotnet build SmartHome.sln --no-restore
 ```
 
-### Start the server
+### Required IP Address & Port Configuration
+
+- **Server Listen Interface:** `IPAddress.Any` on TCP port `5000` (configurable in the `SmartHomeServer` GUI).
+- **Client Default Target:** `127.0.0.1` (IPv4 loopback), port `5000` (auto-connected during login and configurable in **Network Connection**).
+- **Loopback Authentication Policy:** Both client and server enforce loopback (`127.0.0.1`) for `AUTH` credential exchange.
+
+### Server Startup Instructions
 
 1. Run the server project.
 
@@ -99,7 +137,7 @@ dotnet build SmartHome.sln --no-restore
 2. In the server window, enter port **5000** and click **Start Server**. Confirm **Server Online** and leave the window running.
 3. Use **Stop Server** or close the server window when finished.
 
-### Run two authenticated GUI clients on localhost
+### Client Connection Instructions (Two Authenticated GUI Clients on Localhost)
 
 1. Open two additional PowerShell terminals in the repository root. Run the following once in each terminal.
 
@@ -128,9 +166,9 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 
 | Check | Observed result |
 | --- | --- |
-| `dotnet build SmartHome.sln --no-restore --nologo -v:q` | Passed on .NET SDK 9.0.320 with 0 warnings and 0 errors using the existing restored dependencies. |
-| `sqllocaldb info MSSQLLocalDB` | LocalDB returned an instance-registry configuration error in the documentation environment. |
-| Database installation and interactive GUI checks | Unverified in this review. The walkthrough below lists expected observations. |
+| `SmartHome.sln` clean rebuild (Debug) | Passed with 0 errors on .NET 9 (`WinFormsApp2` and `SmartHomeServer`). |
+| `sqllocaldb info MSSQLLocalDB` | LocalDB returned an instance-registry configuration error inside the sandboxed environment; database execution requires running LocalDB on the host machine. |
+| Database installation and interactive GUI checks | Code-audited in this pass; live SQL/GUI walkthrough below lists expected observations to verify on the host machine. |
 
 - Device activity, sensor events, and energy readings are simulated. Device controls operate on application state stored in SQL.
 - Existing databases need [33_NotificationDeletion.sql](Database/33_NotificationDeletion.sql). Run it with `SmartHomeDB` selected before deploying the updated client. Fresh installs include it in the complete script. For isolated runs, set `SYNCSPHERE_CLIENT_CONNECTION_STRING` and `SYNCSPHERE_SERVER_CONNECTION_STRING` to the same test database.

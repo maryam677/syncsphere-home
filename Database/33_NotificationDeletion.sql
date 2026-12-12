@@ -1,5 +1,9 @@
 ﻿USE [SmartHomeDB];
 GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
 -- Run against the SyncSphere database selected in the SQL session.
 IF OBJECT_ID(N'dbo.DeletedNotificationKeys', N'U') IS NULL
 BEGIN
