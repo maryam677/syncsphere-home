@@ -17,6 +17,18 @@ namespace SmartHomeServer
             InitializeComponent();
             DoubleBuffered = true;
             ApplyConsolePalette();
+            foreach (Button action in new[] { btnStartServer, btnStopServer, btnBroadcast })
+            {
+                void UpdateCorners()
+                {
+                    using var path = WinFormsApp2.Controls.RoundedCard.CreatePath(
+                        action.ClientRectangle, 8f * action.DeviceDpi / 96);
+                    action.Region = new Region(path);
+                }
+                action.SizeChanged += (_, _) => UpdateCorners();
+                action.DpiChangedAfterParent += (_, _) => UpdateCorners();
+                UpdateCorners();
+            }
             lblTitle.Text = "SyncSphere Server";
             lblSubtitle.Text = "Local TCP connections and activity";
             lblTitle.Top = 2;

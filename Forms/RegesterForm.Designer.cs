@@ -46,7 +46,7 @@
             // 
             lblTitle.AutoSize = true;
             lblTitle.Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            lblTitle.Location = new Point(100, 20);
+            lblTitle.Location = new Point(130, 20);
             lblTitle.Name = "lblTitle";
             lblTitle.Size = new Size(157, 28);
             lblTitle.TabIndex = 0;
@@ -71,7 +71,7 @@
             // lblEmail
             // 
             lblEmail.AutoSize = true;
-            lblEmail.Location = new Point(30, 155);
+            lblEmail.Location = new Point(30, 167);
             lblEmail.Name = "lblEmail";
             lblEmail.Size = new Size(103, 20);
             lblEmail.TabIndex = 3;
@@ -79,7 +79,7 @@
             // 
             // txtEmail
             // 
-            txtEmail.Location = new Point(30, 180);
+            txtEmail.Location = new Point(30, 192);
             txtEmail.Name = "txtEmail";
             txtEmail.Size = new Size(360, 27);
             txtEmail.TabIndex = 4;
@@ -87,7 +87,7 @@
             // lblPassword
             // 
             lblPassword.AutoSize = true;
-            lblPassword.Location = new Point(30, 230);
+            lblPassword.Location = new Point(30, 254);
             lblPassword.Name = "lblPassword";
             lblPassword.Size = new Size(70, 20);
             lblPassword.TabIndex = 5;
@@ -95,7 +95,7 @@
             // 
             // txtPassword
             // 
-            txtPassword.Location = new Point(30, 255);
+            txtPassword.Location = new Point(30, 279);
             txtPassword.Name = "txtPassword";
             txtPassword.Size = new Size(360, 27);
             txtPassword.TabIndex = 6;
@@ -104,7 +104,7 @@
             // lblConfirm
             // 
             lblConfirm.AutoSize = true;
-            lblConfirm.Location = new Point(30, 305);
+            lblConfirm.Location = new Point(30, 341);
             lblConfirm.Name = "lblConfirm";
             lblConfirm.Size = new Size(127, 20);
             lblConfirm.TabIndex = 7;
@@ -112,7 +112,7 @@
             // 
             // txtConfirmPassword
             // 
-            txtConfirmPassword.Location = new Point(30, 330);
+            txtConfirmPassword.Location = new Point(30, 366);
             txtConfirmPassword.Name = "txtConfirmPassword";
             txtConfirmPassword.Size = new Size(360, 27);
             txtConfirmPassword.TabIndex = 8;
@@ -121,7 +121,7 @@
             // chkTerms
             // 
             chkTerms.AutoSize = true;
-            chkTerms.Location = new Point(30, 390);
+            chkTerms.Location = new Point(30, 440);
             chkTerms.Name = "chkTerms";
             chkTerms.Size = new Size(163, 24);
             chkTerms.TabIndex = 9;
@@ -132,20 +132,22 @@
             // 
             btnRegister.FlatAppearance.BorderSize = 0;
             btnRegister.FlatStyle = FlatStyle.Flat;
-            btnRegister.Location = new Point(30, 440);
+            btnRegister.Location = new Point(30, 488);
             btnRegister.Name = "btnRegister";
-            btnRegister.Size = new Size(94, 29);
+            btnRegister.Size = new Size(360, 48);
             btnRegister.TabIndex = 10;
             btnRegister.Text = "Create Account";
-            btnRegister.UseVisualStyleBackColor = true;
+            btnRegister.BackColor = Color.FromArgb(107, 58, 220);
+            btnRegister.ForeColor = Color.White;
+            btnRegister.UseVisualStyleBackColor = false;
             // 
             // btnGoLogin
             // 
             btnGoLogin.FlatAppearance.BorderSize = 0;
             btnGoLogin.FlatStyle = FlatStyle.Flat;
-            btnGoLogin.Location = new Point(270, 510);
+            btnGoLogin.Location = new Point(30, 550);
             btnGoLogin.Name = "btnGoLogin";
-            btnGoLogin.Size = new Size(94, 29);
+            btnGoLogin.Size = new Size(360, 40);
             btnGoLogin.TabIndex = 11;
             btnGoLogin.Text = "Sign In";
             btnGoLogin.UseVisualStyleBackColor = true;
@@ -155,7 +157,8 @@
             AutoScaleDimensions = new SizeF(8F, 20F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = Color.FromArgb(10, 15, 38);
-            ClientSize = new Size(502, 673);
+            AcceptButton = btnRegister;
+            ClientSize = new Size(420, 630);
             Controls.Add(btnGoLogin);
             Controls.Add(btnRegister);
             Controls.Add(chkTerms);

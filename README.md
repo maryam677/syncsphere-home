@@ -183,7 +183,7 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 
 ## Testing results and known limitations
 
-On Windows with SDK 9.0.320 and SQL Server 2019 LocalDB, a clean solution build completed with 0 errors and 17 CS8981 lowercase type-name warnings. The integration runner passed 169 checks against an isolated installation. Run it in an interactive Windows session with port 49315 free and default Eco factors.
+On Windows with SDK 9.0.320 and SQL Server 2019 LocalDB, a clean solution build completed with 0 errors and 17 CS8981 lowercase type-name warnings. The integration runner passed 185 checks against an isolated installation. Run it in an interactive Windows session with port 49315 free and default Eco factors.
 
 ```powershell
 $db = 'SyncAudit_' + [guid]::NewGuid().ToString('N')
@@ -198,15 +198,15 @@ dotnet run --project Checks -- $db
 | SQL | Registration and duplicate rejection, room and device CRUD, scoped reads, session reload after clearing pools, room power commit and forced rollback of a lighting automation action |
 | TCP | Server Start and Stop, two authenticated clients in process and a separate authenticated client process, peer power update, restart and reconnect, fragmented and combined messages, malformed JSON recovery |
 | Energy | Two simulator instances and repeated sampling, brightness, selective Eco savings, multi-month historical fixtures, period boundaries, quoted CSV, cancellation before work and after progress |
-| WinForms | Programmatic STA events and offscreen renders at 96 DPI. Checked selected control bounds at 1024x720, 1280x720 and 1366x768, navigation, modal cancellation, light surfaces, Home cancellation, report generation, bell, Mark All as Read, security grid binding and filtering, logout disposal |
+| WinForms | Programmatic STA events and offscreen renders at 96 DPI. Verified registration navigation, sign-in with an isolated preference path, authenticated dashboard, Network Connection Ping, session cleanup and previous-page disposal. Checked selected control bounds at 1024x720, 1280x720 and 1366x768, navigation, modal cancellation, light surfaces, Home cancellation, report generation, bell, Mark All as Read, security grid binding and filtering, logout disposal |
 | Automation | Live scheduler tick and shutdown, simulated weekly recurrence, wrong day and disabled cases, concurrent execution, duplicate guard after recreating the engine, batch cancellation and cleanup |
 | Security and account | Motion notification and deduplication, acknowledge and clear, door, lock and camera changes, reset and deletion, password changes and stale credential rejection |
 
 [Extended checks](Checks/ExtendedChecks.cs) exercise the application without driving the desktop mouse or keyboard. Recreating the engine tests persisted state within a process. A cold restart and overnight behavior still need manual verification.
 
-### Remaining manual acceptance checklist
+### Additional acceptance scenarios and verification limits
 
-Use a disposable database and test account. Record failures with the page, window size and display scale.
+The runner checks the paths listed above. Full mouse and keyboard coverage, physical 125% and 150% scaling, Visual Studio design view and extended stress runs were not verified. Static checks found 41 Designer partials with corresponding initialization calls and parsed 51 resource XML files. The scenarios below describe expected behavior, not additional passing tests.
 
 | Page and control | Action | Expected result |
 | --- | --- | --- |

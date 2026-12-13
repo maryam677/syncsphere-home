@@ -135,7 +135,8 @@ var alert = await SecurityTransitions.ApplyAsync(db,uid,"MANUAL_ALERT",zone,null
 Check(alert.Notified && NotificationService.GetUnreadCount(uid) == unread+1 &&
     (await security.LoadForUserAsync(uid)).History.Count > 0,"security event and unread notification");
 await ExtendedChecks.CancelReport(reports, uid);
-await CheckWindows();
+await CheckWindows(email, password, uid);
+UserSession.Login(uid,"Check",email);
 string replacement = Guid.NewGuid().ToString("N");
 Check(!await WinFormsApp2.Popups.ChangePasswordForm.TryChangeAsync(uid,"wrong",replacement),
     "reject wrong current password");
@@ -153,7 +154,7 @@ Check(DeviceRepository.Delete(id,DeviceRepository.PreviewDelete(id)!) == DeviceD
 Check(RoomRepository.Delete(RoomRepository.PreviewDelete(room)!) == RoomDeleteResult.Deleted,"room cleanup");
 UserSession.Logout();
 
-static Task CheckWindows()
+static Task CheckWindows(string email, string password, int uid)
 {
     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var thread = new Thread(() =>
@@ -169,8 +170,7 @@ static Task CheckWindows()
             using var pixels = new Bitmap(bar.Width,bar.Height);
             bar.DrawToBitmap(pixels,bar.ClientRectangle);
             Check(pixels.GetPixel(2,3).ToArgb() == bar.BarColor.ToArgb(),"small progress fill");
-            using var login = new WinFormsApp2.Forms.LoginForm();
-            using var registration = new WinFormsApp2.Forms.RegesterForm();
+
             using var console = new server::SmartHomeServer.SmartHomeServer();
             using var shell = new WinFormsApp2.main();
             shell.WindowState = FormWindowState.Normal;
@@ -188,6 +188,9 @@ static Task CheckWindows()
                     console.Controls.Find("txtPort",true).Single().Text = "49315";
                     var startServer = (Button)console.Controls.Find("btnStartServer",true).Single();
                     var stopServer = (Button)console.Controls.Find("btnStopServer",true).Single();
+                    Check(new[] { startServer, stopServer, (Button)console.Controls.Find("btnBroadcast",true).Single() }
+                        .All(b => b.Region is { } mask && !mask.IsVisible(0,0) && mask.IsVisible(b.Width/2,b.Height/2)),
+                        "server button regions preserve centers and clip corners");
                     startServer.PerformClick();
                     await Task.Delay(150);
                     Check(stopServer.Enabled && !startServer.Enabled, "server GUI start");
@@ -206,6 +209,7 @@ static Task CheckWindows()
                         ExtendedChecks.Render(shell, name);
                         ExtendedChecks.CheckLayout(shell, name);
                         Check(area.Controls.Count > 0 && old != area.Controls[0],name);
+                        Check(old.IsDisposed, name + " releases previous page");
                         shell.Size = new Size(1150,760);
                         if (name == "btnenergy")
                         {
@@ -303,6 +307,67 @@ static Task CheckWindows()
             };
             Application.Run(shell);
             Check(shell.IsDisposed, "confirmed logout disposes shell");
+            UserSession.Logout();
+            using var login = new WinFormsApp2.Forms.LoginForm(
+                Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N") + ".txt"), 49315)
+                { Opacity = 0, ShowInTaskbar = false };
+            login.Shown += async (_, _) =>
+            {
+                try
+                {
+                    console.Show();
+                    ((Button)console.Controls.Find("btnStartServer",true).Single()).PerformClick();
+                    await Task.Delay(250);
+                    static bool Fits(Form form) => form.AcceptButton is Button action &&
+                        action.Region is { } region && !region.IsVisible(0,0) &&
+                        action.Width >= TextRenderer.MeasureText(action.Text, action.Font).Width + 12 &&
+                        action.Parent!.ClientRectangle.Contains(action.Bounds);
+                    Check(Fits(login), "sign-in default button fits");
+                    bool registrationFits = false;
+                    ExtendedChecks.Render(login,"login");
+                    login.BeginInvoke(() =>
+                    {
+                        var register = Application.OpenForms.OfType<WinFormsApp2.Forms.RegesterForm>().Single();
+                        register.Opacity = 0;
+                        registrationFits = Fits(register);
+                        ExtendedChecks.Render(register,"register");
+                        ((Button)register.Controls.Find("btnGoLogin",true).Single()).PerformClick();
+                    });
+                    ((Button)login.Controls.Find("btnGoRegister",true).Single()).PerformClick();
+                    Check(registrationFits, "create account default button fits");
+                    Check(login.Visible && !Application.OpenForms.OfType<WinFormsApp2.Forms.RegesterForm>().Any(),
+                        "registration returns to sign in");
+                    login.Controls.Find("txtEmail",true).Single().Text = email;
+                    var secret = login.Controls.Find("txtPassword",true).Single();
+                    secret.Text = password;
+                    var submit = (Button)login.Controls.Find("btnLogin",true).Single();
+                    submit.PerformClick();
+                    Check(secret.Text.Length == 0 && !submit.Enabled,"sign-in clears secret and blocks repeat clicks");
+                    for (int i=0;i<100 && login.Visible;i++) await Task.Delay(100);
+                    var dashboard = Application.OpenForms.OfType<WinFormsApp2.main>().Single();
+                    Check(UserSession.UserID == uid && NetworkManager.Instance.IsAuthenticated,
+                        "login form opens authenticated TCP dashboard");
+                    using (var network = new WinFormsApp2.Forms.NetworkConnectionForm { Opacity = 0, ShowInTaskbar = false })
+                    {
+                        network.Show(dashboard);
+                        var log = network.Controls.Find("rtbActivityLog", true).Single();
+                        ((Button)network.Controls.Find("btnPing",true).Single()).PerformClick();
+                        for (int i=0;i<50 && !log.Text.Contains("PONG");i++) await Task.Delay(100);
+                        Check(log.Text.Contains("PONG"), "network dialog receives ping reply");
+                        ExtendedChecks.Render(network, "connected");
+                        network.Close();
+                    }
+                    dashboard.Close();
+                    for (int i=0;i<100 && !submit.Enabled;i++) await Task.Delay(100);
+                    Check(login.Visible && submit.Enabled && !UserSession.IsLoggedIn &&
+                        !NetworkManager.Instance.IsAuthenticated, "dashboard exit clears SQL and TCP session");
+                    ((Button)console.Controls.Find("btnStopServer",true).Single()).PerformClick();
+                    await Task.Delay(250);
+                }
+                catch (Exception ex) { done.TrySetException(ex); }
+                finally { login.Close(); }
+            };
+            Application.Run(login);
             done.TrySetResult();
         }
         catch (Exception ex) { done.TrySetException(ex); }

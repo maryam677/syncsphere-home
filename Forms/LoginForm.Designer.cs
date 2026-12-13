@@ -28,7 +28,7 @@
         /// </summary>
         private void InitializeComponent()
         {
-            panel1 = new Panel();
+            panel1 = new WinFormsApp2.Controls.RoundedCard();
             btnGoRegister = new Button();
             btnLogin = new Button();
             chkRemember = new CheckBox();
@@ -61,9 +61,9 @@
             // 
             btnGoRegister.FlatAppearance.BorderSize = 0;
             btnGoRegister.FlatStyle = FlatStyle.Flat;
-            btnGoRegister.Location = new Point(270, 390);
+            btnGoRegister.Location = new Point(30, 390);
             btnGoRegister.Name = "btnGoRegister";
-            btnGoRegister.Size = new Size(94, 29);
+            btnGoRegister.Size = new Size(360, 40);
             btnGoRegister.TabIndex = 7;
             btnGoRegister.Text = "Register";
             btnGoRegister.UseVisualStyleBackColor = true;
@@ -73,12 +73,14 @@
             // 
             btnLogin.FlatAppearance.BorderSize = 0;
             btnLogin.FlatStyle = FlatStyle.Flat;
-            btnLogin.Location = new Point(30, 330);
+            btnLogin.Location = new Point(30, 324);
             btnLogin.Name = "btnLogin";
-            btnLogin.Size = new Size(94, 29);
+            btnLogin.Size = new Size(360, 48);
             btnLogin.TabIndex = 6;
             btnLogin.Text = "Sign In";
-            btnLogin.UseVisualStyleBackColor = true;
+            btnLogin.BackColor = Color.FromArgb(107, 58, 220);
+            btnLogin.ForeColor = Color.White;
+            btnLogin.UseVisualStyleBackColor = false;
             btnLogin.Click += btnLogin_Click;
             // 
             // chkRemember
@@ -140,6 +142,7 @@
             AutoScaleDimensions = new SizeF(8F, 20F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = Color.FromArgb(10, 15, 38);
+            AcceptButton = btnLogin;
             ClientSize = new Size(502, 603);
             Controls.Add(panel1);
             FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -154,7 +157,7 @@
 
         #endregion
 
-        private Panel panel1;
+        private WinFormsApp2.Controls.RoundedCard panel1;
         private Button btnGoRegister;
         private Button btnLogin;
         private CheckBox chkRemember;

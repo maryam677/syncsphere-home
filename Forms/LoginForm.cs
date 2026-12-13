@@ -10,17 +10,22 @@ namespace WinFormsApp2.Forms
 {
     public partial class LoginForm : Form
     {
-        private readonly string rememberMeFile =
+        private readonly string rememberMeFile;
+        private readonly int serverPort;
+
+        public LoginForm() : this(
             Path.Combine(
                 Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData
                 ),
                 "SmartHome",
                 "RememberMe.txt"
-            );
+            ), 5000) { }
 
-        public LoginForm()
+        internal LoginForm(string rememberMeFile, int serverPort)
         {
+            this.rememberMeFile = rememberMeFile;
+            this.serverPort = serverPort;
             InitializeComponent();
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this);
             Load += (_, _) =>
@@ -199,7 +204,7 @@ namespace WinFormsApp2.Forms
                     try
                     {
                         await network.DisconnectAsync();
-                        await network.ConnectAsync("127.0.0.1", 5000, loginCancellation.Token);
+                        await network.ConnectAsync("127.0.0.1", serverPort, loginCancellation.Token);
                         Task authentication = network.AuthenticateAsync(password, loginCancellation.Token);
                         password = string.Empty;
                         await authentication;

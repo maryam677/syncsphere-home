@@ -21,7 +21,7 @@ namespace Smarthome_.net9
         private Panel? pnlAsyncMonitor;
         private Label? lblDashboardSyncStatus;
         private Label? lblDashboardSyncStats;
-        private ProgressBar? pbDashboardSync;
+        private WinFormsApp2.Controls.SimpleProgressBar? pbDashboardSync;
         private Button? btnDashboardRefreshNow;
         private Button? btnDashboardCancelSync;
         private CheckBox? chkDashboardAutoSync;
@@ -80,13 +80,13 @@ namespace Smarthome_.net9
                 Size = new Size(327, 18)
             };
 
-            pbDashboardSync = new ProgressBar
+            pbDashboardSync = new WinFormsApp2.Controls.SimpleProgressBar
             {
                 Name = "pbDashboardSync",
-                Minimum = 0,
+                AccessibleName = "Dashboard refresh progress",
                 Maximum = 100,
                 Value = 0,
-                Style = ProgressBarStyle.Continuous,
+                AccessibleRole = AccessibleRole.ProgressBar,
                 Location = new Point(14, 86),
                 Size = new Size(327, 12)
             };
