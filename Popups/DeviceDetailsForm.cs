@@ -16,7 +16,7 @@ namespace WinFormsApp2.Popups
             CancelButton = btnClose;
             editButton = new Button
             {
-                Location = new Point(25, 420),
+                Location = new Point(lblDeviceName.Left, btnClose.Top),
                 Size = new Size(94, 29),
                 BackColor = Color.DarkSlateBlue,
                 FlatStyle = FlatStyle.Flat,
@@ -25,7 +25,7 @@ namespace WinFormsApp2.Popups
             };
             powerButton = new Button
             {
-                Location = new Point(133, 420),
+                Location = new Point(editButton.Right + 10, btnClose.Top),
                 Size = new Size(110, 29),
                 BackColor = Color.DarkSlateBlue,
                 FlatStyle = FlatStyle.Flat,
@@ -40,7 +40,7 @@ namespace WinFormsApp2.Popups
             {
                 label.AutoSize = false;
                 label.AutoEllipsis = true;
-                label.Size = new Size(420, 25);
+                label.Size = new Size(ClientSize.Width - 2 * label.Left, label.Font.Height + 4);
             }
         }
 

@@ -76,7 +76,7 @@ namespace WinFormsApp2.Controls
             {
                 Rectangle fill = new Rectangle(0, 0, fillWidth, Height - 1);
                 using (GraphicsPath path = RoundedPanel.GetRoundedRectPath(fill, Height / 2))
-                using (SolidBrush brush = new SolidBrush(BarColor))
+                using (SolidBrush brush = new SolidBrush(ThemeManager.Accent(BarColor)))
                 {
                     g.FillPath(brush, path);
                 }

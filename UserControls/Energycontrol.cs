@@ -41,6 +41,24 @@ namespace SmartHome{
             energyDataToken = energyDataLifetime.Token;
             InitializeComponent();
             pnluse.Controls.Add(currentDemand);
+            currentDemand.Top = label7.Bottom + 2;
+            lblTodayChange.Top = currentDemand.Bottom + 2;
+            lblst.Hide();
+            lblgo.Hide();
+            lbllogo.Hide();
+            lblaction.Text = "Recommendation";
+            lblfor.Text = "Forecast";
+            int sectionTop = lblplanner.Bottom + 4;
+            int band = (pnlwea.ClientSize.Height - sectionTop - 6) / 3;
+            foreach (var (heading, content) in new[] { (lblalart, lblWeatherTemperature), (lblfor, lblWeatherForecast), (lblaction, lblWeatherAction) })
+            {
+                heading.AutoSize = false;
+                heading.SetBounds(14, sectionTop, pnlwea.Width - 28, heading.Font.Height + 2);
+                content.AutoSize = false;
+                content.AutoEllipsis = true;
+                content.SetBounds(14, heading.Bottom, pnlwea.Width - 28, Math.Max(1, band - heading.Height - 2));
+                sectionTop += band;
+            }
             lblsaving.Width = pnleco.ClientSize.Width - lblsaving.Left - 12;
             lblsaving.Text = "Saving — W now";
             foreach (Control control in pnlmydev.Controls)
@@ -115,14 +133,7 @@ namespace SmartHome{
 
             Color borderCol = Color.FromArgb(65, 90, 160);
 
-            AddCustomBorder(pnltop, borderCol);         
-            AddCustomBorder(pnlenergysum, borderCol); 
-            AddCustomBorder(pnlwea, borderCol);
-            AddCustomBorder(pnleco, borderCol);
-            AddCustomBorder(pnlmydev, borderCol);
-
-
-            
+            AddRoundedBorder(pnlmydev, borderCol);
             AddRoundedBorder(pnluse, borderCol);
             pnluse.Paint -= pnluse_Paint;
             pnluse.Paint += pnluse_Paint;
@@ -243,8 +254,8 @@ namespace SmartHome{
                     ? "Simulated energy · Authenticated TCP"
                     : "Simulated energy · Local SQL";
                 ecoInfo.SetToolTip(lblene, "The readings are modeled consumption estimates.");
-                label7.Text = $"{today:0.00##} kWh";
-                lblnum.Text = $"{total:0.00##} kWh";
+                label7.Text = EnergyPowerModel.FormatUsage(today);
+                lblnum.Text = EnergyPowerModel.FormatUsage(total);
                 label2.Text = FormatCost(total, rate, currency);
                 label4.Text = co2.HasValue ? $"{total * co2:F2} kg" : "No factor";
                 ecoInfo.SetToolTip(label2, rate.HasValue
@@ -320,11 +331,11 @@ namespace SmartHome{
                 .OrderBy(group => group.First().Field<string>("RoomName")))
             {
                 decimal energy = room.Sum(row => row.Field<decimal>("TotalEnergy"));
-                dgvRooms.Rows.Add(room.First().Field<string>("RoomName") ?? "Unnamed", $"{energy:0.00##} kWh",
+                dgvRooms.Rows.Add(room.First().Field<string>("RoomName") ?? "Unnamed", EnergyPowerModel.FormatUsage(energy),
                     FormatCost(energy, rate, currency), room.Count(row => !row.IsNull("DeviceID")));
             }
 
-            dgvRooms.Rows.Add("Total", $"{total:0.00##} kWh", FormatCost(total, rate, currency), deviceCount);
+            dgvRooms.Rows.Add("Total", EnergyPowerModel.FormatUsage(total), FormatCost(total, rate, currency), deviceCount);
             if (firstRow >= 0 && firstRow < dgvRooms.Rows.Count)
                 dgvRooms.FirstDisplayedScrollingRowIndex = firstRow;
 
@@ -335,18 +346,6 @@ namespace SmartHome{
         }
 
        
-
-        private void AddCustomBorder(Panel pnl, Color borderColor)
-        {
-            pnl.Paint += (s, e) =>
-            {
-                using (Pen pen = new Pen(ThemeManager.Line(borderColor), 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, pnl.Width - 1, pnl.Height - 1);
-                }
-            };
-        }
-        
 
         private void lblsticker_Click(object sender, EventArgs e)
         {

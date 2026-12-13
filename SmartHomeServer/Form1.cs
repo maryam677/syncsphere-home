@@ -17,6 +17,27 @@ namespace SmartHomeServer
             InitializeComponent();
             DoubleBuffered = true;
             ApplyConsolePalette();
+            lblTitle.Text = "SyncSphere Server";
+            lblSubtitle.Text = "Local TCP connections and activity";
+            lblTitle.Top = 2;
+            lblSubtitle.Top = lblTitle.Bottom;
+            pnlHeader.Height = lblSubtitle.Bottom + 6;
+            pnlClients.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom;
+            void ArrangeConsole()
+            {
+                int gap = Math.Max(10, DeviceDpi / 7);
+                int width = ClientSize.Width - gap * 2;
+                pnlConnection.SetBounds(gap, pnlHeader.Bottom + gap, width, lblServerStatus.Bottom + gap);
+                pnlBroadcast.SetBounds(gap, ClientSize.Height - pnlBroadcast.Height - gap, width, pnlBroadcast.Height);
+                int top = pnlConnection.Bottom + gap;
+                int height = Math.Max(140, pnlBroadcast.Top - gap - top);
+                pnlClients.SetBounds(gap, top, width / 3, height);
+                pnlActivityLog.SetBounds(pnlClients.Right + gap, top, width - pnlClients.Width - gap, height);
+                lstClients.Top = lblClientCount.Bottom + 4;
+                lstClients.Height = Math.Max(20, height - lstClients.Top - gap);
+            }
+            ClientSizeChanged += (_, _) => ArrangeConsole();
+            Load += (_, _) => ArrangeConsole();
 
             // Server Events
             server.LogReceived += AppendLog;

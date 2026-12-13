@@ -285,9 +285,10 @@ namespace WinFormsApp2.UserControls
                 const int gap = 16;
                 const int zoneWidth = 371;
                 int width = Math.Max(panel1.Width + 2 * margin, ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
-                int top = width >= 1210 ? 104 : 178;
-                int statLeft = width >= 1210 ? 560 : margin;
-                int statTop = width >= 1210 ? 12 : 94;
+                bool inline = width >= 560 + 432 + zonePager.PreferredSize.Width + margin;
+                int top = inline ? 104 : 178;
+                int statLeft = inline ? 560 : margin;
+                int statTop = inline ? 12 : 94;
                 cardStatAlarm.Location = new Point(statLeft + scroll.X, statTop + scroll.Y);
                 cardStatZones.Location = new Point(statLeft + 142 + scroll.X, statTop + scroll.Y);
                 cardStatEvents.Location = new Point(statLeft + 284 + scroll.X, statTop + scroll.Y);
@@ -940,6 +941,13 @@ namespace WinFormsApp2.UserControls
                     !sensorsHere.Any(d => d.Available) ? "Sensors unavailable" :
                     !observed ? "No sensor observations" : "No current alert");
                 statuses[i].ForeColor = alert ? Warning : observed ? Good : Muted;
+                online[i].AutoSize = false;
+                online[i].Width = Math.Min(210, online[i].Parent!.Width - 24);
+                online[i].Height = online[i].Font.Height + 4;
+                statuses[i].AutoSize = false;
+                statuses[i].AutoEllipsis = true;
+                statuses[i].Width = cards[i].Width - statuses[i].Left - 8;
+                statuses[i].Height = descriptions[i].Top - statuses[i].Top;
                 SetText(online[i], monitored ? "Monitored (simulated)" : "Not monitored");
                 online[i].ForeColor = monitored ? Good : Muted;
                 SetText(counts[i], $"{zoneCameras.Length} cameras");

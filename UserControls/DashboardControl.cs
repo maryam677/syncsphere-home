@@ -20,11 +20,42 @@ namespace Smarthome_.net9
         private readonly DataTable dashboardDevices =
             new DataTable();
 
+        private static void ArrangeStatusTiles(Panel panel, PictureBox[] icons, Label[] titles, Label[] values, int columns)
+        {
+            int cell = panel.ClientSize.Width / columns;
+            for (int i = 0; i < icons.Length; i++)
+            {
+                int left = i * cell;
+                int bottom = panel.ClientSize.Height - 4;
+                foreach (Label label in new[] { values[i], titles[i] })
+                {
+                    label.AutoSize = false;
+                    label.AutoEllipsis = true;
+                    label.TextAlign = ContentAlignment.MiddleCenter;
+                    int height = label.Font.Height + 2;
+                    bottom -= height;
+                    label.SetBounds(left, bottom, cell, height);
+                }
+                int iconSize = Math.Max(12, Math.Min(28, bottom - panel.Height / 3));
+                icons[i].SizeMode = PictureBoxSizeMode.Zoom;
+                icons[i].SetBounds(left + (cell - iconSize) / 2, bottom - iconSize, iconSize, iconSize);
+            }
+        }
+
         public dashboard()
         {
             InitializeComponent();
             lblarmed.AutoSize = true;
             InitializeQuickControls();
+            ArrangeStatusTiles(panel3, [piclight, picsnow, pictureBox3], [lbllight, lblAC, lbltv], [lblonn, lblonn2, lblonn3], 4);
+            ArrangeStatusTiles(pnlsecurity, [picsecurecmera, picdoors, picmotion, picalarm],
+                [lblcamera, lbldoors, lblmotion, lblalarm], [lblactive, lbllocked, lblnoactivity, lblarmed], 4);
+            lblentertainment.Hide();
+            panel2.SetBounds(panel3.Width * 3 / 4, panel3.Height / 3, panel3.Width / 4, panel3.Height * 2 / 3);
+            lblmoree.Cursor = Cursors.Hand;
+            lblmoree.Click += (_, _) => OpenQuickDevicesPage();
+            panel2.Cursor = Cursors.Hand;
+            panel2.Click += (_, _) => OpenQuickDevicesPage();
 
             DoubleBuffered = true;
             foreach (Control surface in new Control[] { pnlChart, climatePanel, tableLayoutPanel1 })
@@ -534,8 +565,8 @@ namespace Smarthome_.net9
             SetText(target.Labels[0], source.Field<string>("DeviceName") ?? "");
             SetText(target.Labels[1], source.Field<string>("RoomName") ?? "");
             SetLabel(target.Labels[2], status, statusColor);
-            SetText(target.Labels[3], $"{source.Field<decimal>("TotalEnergy"):F2} kWh");
-            SetText(target.Labels[4], $"{source.Field<decimal>("TodayEnergy"):F2} kWh");
+            SetText(target.Labels[3], EnergyPowerModel.FormatUsage(source.Field<decimal>("TotalEnergy")));
+            SetText(target.Labels[4], EnergyPowerModel.FormatUsage(source.Field<decimal>("TodayEnergy")));
             SetText(target.Toggle, status);
 
             Color background = target.IsOn && online ? Color.FromArgb(80, 60, 145) : Color.FromArgb(20, 27, 59);
@@ -674,74 +705,7 @@ namespace Smarthome_.net9
         }
 
         // ==========================================
-        // QUICK CONTROLS
-        // ==========================================
-
-        private void UpdateQuickControls(DataTable dt)
-        {
-            int lightsOn = 0;
-            int coolingOn = 0;
-            int tvOn = 0;
-
-            foreach (DataRow row in dt.Rows)
-            {
-                bool isOn =
-                    Convert.ToBoolean(row["IsOn"]);
-
-                bool isOnline =
-                    Convert.ToBoolean(row["IsOnline"]);
-
-                if (!isOn || !isOnline)
-                    continue;
-
-                string type =
-                    (row["DeviceType"].ToString() ?? "")
-                    .Trim()
-                    .ToLowerInvariant();
-
-                switch (type)
-                {
-                    case "lighting":
-                        lightsOn++;
-                        break;
-
-                    case "temperature":
-                        coolingOn++;
-                        break;
-
-                    case "tv":
-                        tvOn++;
-                        break;
-                }
-            }
-
-            lblonn.Text = lightsOn == 0
-                ? "Off"
-                : $"{lightsOn} On";
-
-            lblonn2.Text = coolingOn == 0
-                ? "Off"
-                : $"{coolingOn} On";
-
-            lblonn3.Text = tvOn == 0
-                ? "Off"
-                : $"{tvOn} On";
-
-            lblonn.ForeColor = lightsOn > 0
-                ? Color.LimeGreen
-                : Color.Silver;
-
-            lblonn2.ForeColor = coolingOn > 0
-                ? Color.LimeGreen
-                : Color.Silver;
-
-            lblonn3.ForeColor = tvOn > 0
-                ? Color.LimeGreen
-                : Color.Silver;
-        }
-
-        // ==========================================
-        // ENERGY USAGE (ASYNC)
+        // ENERGY USAGE
         // ==========================================
 
         private void LoadEnergyUsage()
@@ -861,7 +825,7 @@ namespace Smarthome_.net9
                 {
                     if (userId != UserSession.UserID)
                         return;
-                    SetText(lblCLOCK, $"{todayEnergy:0.00##} kWh");
+                    SetText(lblCLOCK, EnergyPowerModel.FormatUsage(todayEnergy));
                     SetText(lblenergy, $"Today's Energy · {currentDemand:0.##} W now (simulated)");
 
                     if (hasToday &&
@@ -963,7 +927,7 @@ namespace Smarthome_.net9
                 return;
 
             float max = Math.Max(
-                0.0001f,
+                0.00000001f,
                 values.Max()
             );
 
@@ -1032,6 +996,13 @@ namespace Smarthome_.net9
                 2.5f
             );
 
+            pen.LineJoin = LineJoin.Round;
+            if (values.All(v => v == 0))
+            {
+                TextRenderer.DrawText(g, "No consumption recorded", Font, new Rectangle(0, top, w, h),
+                    ThemeManager.Text(Color.Silver), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
             g.DrawLines(pen, pts);
 
             PointF last = pts[pts.Length - 1];

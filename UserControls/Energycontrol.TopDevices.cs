@@ -104,7 +104,7 @@ namespace SmartHome
 
                     Label lblEnergy = new Label
                     {
-                        Text = $"{energy:0.00##} kWh",
+                        Text = EnergyPowerModel.FormatUsage(energy),
                         Font = deviceSmallFont,
                         ForeColor = Color.LightGray,
                         BackColor = Color.Transparent,

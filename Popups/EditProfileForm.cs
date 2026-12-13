@@ -17,7 +17,9 @@ namespace WinFormsApp2.Popups
             Load += EditProfileForm_Load;
             btnsave.Click += btnsave_Click;
 
-            btnChangePicture.Enabled = false;
+            CancelButton = btnCancel;
+            btnChangePicture.Visible = false;
+            txtEmail.ForeColor = txtFullName.ForeColor = txtPhone.ForeColor = Color.White;
         }
 
         private void EditProfileForm_Load(object? sender, EventArgs e)
@@ -35,7 +37,7 @@ namespace WinFormsApp2.Popups
 
             try
             {
-                DataTable dt = DatabaseHelper.ExecuteQuery(
+                using DataTable dt = DatabaseHelper.ExecuteQuery(
                     @"SELECT FullName, Email, PhoneNumber
                       FROM dbo.Users
                       WHERE UserID = @UserID",

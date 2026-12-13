@@ -1141,7 +1141,7 @@ namespace WinFormsApp2.classes
         // CHECK SCHEDULED ROUTINES
         // ==========================================
 
-        private bool CheckScheduledRoutines(
+        internal bool CheckScheduledRoutines(
             int userID,
             DateTime fromTime,
             DateTime toTime,

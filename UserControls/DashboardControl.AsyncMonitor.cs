@@ -38,7 +38,7 @@ namespace Smarthome_.net9
             syncBodyFont = new Font("Segoe UI", 8.5F, FontStyle.Regular);
 
             // Placed cleanly in the open center-top card slot between piclivingroom (x=30..556) and Roundpanel (x=947..)
-            pnlAsyncMonitor = new Panel
+            pnlAsyncMonitor = new WinFormsApp2.Controls.RoundedCard
             {
                 Name = "pnlAsyncMonitor",
                 BackColor = Color.FromArgb(26, 27, 38),
@@ -48,7 +48,7 @@ namespace Smarthome_.net9
 
             Label lblTitle = new Label
             {
-                Text = "⚡ Async Live Sync & Workers",
+                Text = "⚡ Live Sync Monitor",
                 Font = syncHeadingFont,
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
@@ -171,7 +171,20 @@ namespace Smarthome_.net9
             pnlAsyncMonitor.Controls.Add(lstDashboardSyncFeed);
 
             Controls.Add(pnlAsyncMonitor);
-            ApplyRoundedCorners(pnlAsyncMonitor);
+            // Designer controls scale with the font. Position runtime controls from their actual bounds.
+            AutoScroll = true;
+            Load += (_, _) =>
+            {
+                int gap = WinFormsApp2.Controls.RoundedUIHelper.ScalePixels(this, 12);
+                int left = Roundpanel.Left - gap - pnlAsyncMonitor.Width;
+                piclivingroom.Width = Math.Max(1, left - gap - piclivingroom.Left);
+                pnlAsyncMonitor.Location = new Point(left, piclivingroom.Top);
+                int delta = Math.Max(0, pnlAsyncMonitor.Bottom + gap - lblDeviceOverview.Top);
+                foreach (Control item in new Control[] { lblDeviceOverview, lblnodevices, txtSearchDevices, tableLayoutPanel1 })
+                    item.Top += delta;
+                lblnodevices.Left = lblDeviceOverview.Right + gap;
+                txtSearchDevices.Left = Math.Max(lblnodevices.Right + gap, tableLayoutPanel1.Right - txtSearchDevices.Width);
+            };
             UiRoundHelper.ApplyRoundedRegion(btnDashboardRefreshNow, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
             UiRoundHelper.ApplyRoundedRegion(btnDashboardCancelSync, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
         }

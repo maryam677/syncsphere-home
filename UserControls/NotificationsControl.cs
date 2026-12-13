@@ -3,7 +3,6 @@ using System;
 using System.ComponentModel;
 using System.Data;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using Microsoft.Data.SqlClient;
 using WinFormsApp2.classes;
@@ -135,7 +134,8 @@ namespace WinFormsApp2.UserControls
         {
             btnClearAll.Text = "Clear All";
             btnClearAll.Size = new Size(120, 35);
-            btnClearAll.Location = new Point(255, 110);
+            btnClearAll.Name = "btnClearAll";
+            btnClearAll.Bounds = new Rectangle(btnUnread.Right + 10, btnUnread.Top, btnUnread.Width, btnUnread.Height);
             btnClearAll.FlatStyle = FlatStyle.Flat;
             btnClearAll.FlatAppearance.BorderSize = 0;
             btnClearAll.BackColor = Color.FromArgb(65, 45, 105);
@@ -158,6 +158,20 @@ namespace WinFormsApp2.UserControls
                 FlowDirection.TopDown;
 
             flpNotifications.BringToFront();
+            AutoScroll = true;
+            void ArrangeList()
+            {
+                int gap = WinFormsApp2.Controls.RoundedUIHelper.ScalePixels(this, 12);
+                int width = Math.Max(470, ClientSize.Width - 2 * gap - SystemInformation.VerticalScrollBarWidth);
+                btnMarkAllRead.Left = gap + width - btnMarkAllRead.Width + AutoScrollPosition.X;
+                lblSubtitle.Top = lblTitle.Bottom + 2;
+                btnAll.Top = btnUnread.Top = btnClearAll.Top = lblSubtitle.Bottom + gap;
+                int top = btnClearAll.Bottom + gap;
+                flpNotifications.SetBounds(gap + AutoScrollPosition.X, top, width,
+                    Math.Max(160, ClientSize.Height - (top - AutoScrollPosition.Y) - gap));
+            }
+            SizeChanged += (_, _) => ArrangeList();
+            Load += (_, _) => ArrangeList();
 
             flpNotifications.Resize += (s, e) =>
             {
@@ -296,7 +310,7 @@ namespace WinFormsApp2.UserControls
 
         private Panel CreateLiveNotificationCard(NetworkNotificationEntry entry, int userId)
         {
-            Panel card = new Panel
+            Panel card = new WinFormsApp2.Controls.RoundedCard
             {
                 Width = GetCardWidth(),
                 Height = 110,
@@ -366,8 +380,6 @@ namespace WinFormsApp2.UserControls
             card.Controls.Add(lblCardTime);
             card.Controls.Add(unreadDot);
 
-            ApplyRoundedNotificationCard(card);
-            card.Resize += (_, _) => ApplyRoundedNotificationCard(card);
 
             AddDeleteButton(card, userId, null, entry);
             return card;
@@ -402,7 +414,7 @@ namespace WinFormsApp2.UserControls
             DateTime createdAt =
                 Convert.ToDateTime(row["CreatedAt"]);
 
-            Panel card = new Panel
+            Panel card = new WinFormsApp2.Controls.RoundedCard
             {
                 Width = GetCardWidth(),
                 Height = 110,
@@ -557,15 +569,6 @@ namespace WinFormsApp2.UserControls
                 card.Controls.Add(unreadDot);
             }
 
-            // GDI+ Rounded Corners
-
-            ApplyRoundedNotificationCard(card);
-
-            card.Resize += (s, e) =>
-            {
-                ApplyRoundedNotificationCard(card);
-            };
-
             // Click to mark as read
 
             EventHandler markRead = (s, e) =>
@@ -585,64 +588,6 @@ namespace WinFormsApp2.UserControls
 
             AddDeleteButton(card, userId, notificationID, null);
             return card;
-        }
-
-        // ==============================
-        // GDI+ Rounded Corners
-        // ==============================
-
-        private void ApplyRoundedNotificationCard(
-            Panel panel)
-        {
-            if (panel.Width < 2 ||
-                panel.Height < 2)
-                return;
-
-            int diameter = Math.Min(
-                24,
-                Math.Min(
-                    panel.Width,
-                    panel.Height
-                )
-            );
-
-            using GraphicsPath path =
-                new GraphicsPath();
-
-            path.AddArc(
-                0, 0,
-                diameter, diameter,
-                180, 90
-            );
-
-            path.AddArc(
-                panel.Width - diameter,
-                0,
-                diameter, diameter,
-                270, 90
-            );
-
-            path.AddArc(
-                panel.Width - diameter,
-                panel.Height - diameter,
-                diameter, diameter,
-                0, 90
-            );
-
-            path.AddArc(
-                0,
-                panel.Height - diameter,
-                diameter, diameter,
-                90, 90
-            );
-
-            path.CloseFigure();
-
-            Region? oldRegion = panel.Region;
-
-            panel.Region = new Region(path);
-
-            oldRegion?.Dispose();
         }
 
         // ==============================

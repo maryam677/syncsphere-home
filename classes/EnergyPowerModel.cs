@@ -51,6 +51,9 @@ internal static class EnergyPowerModel
         return (normal, normal * factor);
     }
 
+    internal static string FormatUsage(decimal kwh) =>
+        kwh is > 0 and < 0.0001m ? "<0.0001 kWh" : $"{kwh:0.00##} kWh";
+
     internal static string Normalize(string type) => string.Join(" ", type.Trim().ToUpperInvariant()
         .Split([' ', '-', '_', '\t'], StringSplitOptions.RemoveEmptyEntries));
 

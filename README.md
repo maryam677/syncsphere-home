@@ -183,7 +183,7 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 
 ## Testing results and known limitations
 
-On Windows with SDK 9.0.320 and SQL Server 2019 LocalDB, the two projects built successfully. The integration runner passed 51 checks against an isolated installation. Run it in an interactive Windows session with port 49315 free and default Eco factors.
+On Windows with SDK 9.0.320 and SQL Server 2019 LocalDB, a clean solution build completed with 0 errors and 17 CS8981 lowercase type-name warnings. The integration runner passed 169 checks against an isolated installation. Run it in an interactive Windows session with port 49315 free and default Eco factors.
 
 ```powershell
 $db = 'SyncAudit_' + [guid]::NewGuid().ToString('N')
@@ -196,11 +196,32 @@ dotnet run --project Checks -- $db
 | Area | Observed coverage |
 | --- | --- |
 | SQL | Registration and duplicate rejection, room and device CRUD, scoped reads, session reload after clearing pools, room power commit and forced rollback of a lighting automation action |
-| TCP | One server service and two authenticated client services in one process over real loopback sockets, peer power update, restart and reconnect, fragmented and combined messages, malformed JSON recovery |
-| Energy | Two concurrent simulator instances plus a repeated sample, brightness, selective Eco savings, all report periods against one day of data, quoted CSV and a pre-cancelled report |
-| WinForms | Hidden shell navigation, profile and settings entry, simulated alert and unread count, Mark All as Read, history binding, filtering and theme changes, progress drawing and shell shutdown |
+| TCP | Server Start and Stop, two authenticated clients in process and a separate authenticated client process, peer power update, restart and reconnect, fragmented and combined messages, malformed JSON recovery |
+| Energy | Two simulator instances and repeated sampling, brightness, selective Eco savings, multi-month historical fixtures, period boundaries, quoted CSV, cancellation before work and after progress |
+| WinForms | Programmatic STA events and offscreen renders at 96 DPI. Checked selected control bounds at 1024x720, 1280x720 and 1366x768, navigation, modal cancellation, light surfaces, Home cancellation, report generation, bell, Mark All as Read, security grid binding and filtering, logout disposal |
+| Automation | Live scheduler tick and shutdown, simulated weekly recurrence, wrong day and disabled cases, concurrent execution, duplicate guard after recreating the engine, batch cancellation and cleanup |
+| Security and account | Motion notification and deduplication, acknowledge and clear, door, lock and camera changes, reset and deletion, password changes and stale credential rejection |
 
-Full interactive sign-in, independent GUI processes, scheduled runs over time, every dialog and control, high-DPI visual inspection, mid-operation cancellation and Visual Studio Designer editing remain manual checks. The application simulates hardware. LocalDB is required even when TCP is offline. TCP uses plaintext on localhost. Console broadcasts can reach every local client, so avoid sending private information.
+[Extended checks](Checks/ExtendedChecks.cs) exercise the application without driving the desktop mouse or keyboard. Recreating the engine tests persisted state within a process. A cold restart and overnight behavior still need manual verification.
+
+### Remaining manual acceptance checklist
+
+Use a disposable database and test account. Record failures with the page, window size and display scale.
+
+| Page and control | Action | Expected result |
+| --- | --- | --- |
+| Registration and Login | Submit invalid email, then register valid details. Try incorrect and correct passwords | Invalid entries stay on the form with feedback. Only correct credentials open Home |
+| Devices and Rooms | Add a room and a light, edit both names, cancel deletion, then confirm deletion of the test light and empty room after the other tests | Lists and counts update. Cancel preserves data. Confirm removes only the selected record |
+| Home, Lighting and Energy | Toggle the light, adjust brightness and color, enable Eco, reload and generate a report after a sample | Power and saved settings agree, supported load falls and CSV matches displayed totals |
+| Automation schedule and Stop | Schedule a weekly light change near midnight. Restart after it runs, then run a batch and stop it | One log entry for the due occurrence, no replay on restart, no further pending batch actions |
+| Security and bell | Trigger a simulated event, open the bell, select View All, mark one item read and switch to Unread | Badge decreases and the read item remains in All |
+| Profile and Account Settings | Save a name, change password, switch theme, log out and sign in again | Name and theme persist, old password fails and a second account sees only its own records |
+| Server and Network Connection | Start two desktop clients on the same account, broadcast, toggle a light, stop the server, restart and reconnect | Both clients receive the broadcast and update. Disconnect is visible and synchronization resumes after authentication |
+| All pages, popups and server | At 100%, 125% and 150% scaling resize, scroll, tab through controls, open dialogs, use Escape or Cancel in each theme | Labels remain readable, focus visible, actions reachable, rounded edges intact and cancelled edits unsaved |
+| Visual Studio Designer | Open the main form, server and edited controls in Design view | Components load without serialization or resource errors |
+| Reliability | Repeat navigation and report cancellation for 30 minutes. Launch a separate client configured for an unavailable test database | No sustained handle growth or frozen UI. Connection failure gives actionable feedback |
+
+The application simulates hardware. LocalDB is required even when TCP is offline. TCP uses plaintext on localhost. Console broadcasts can reach every local client, so avoid sending private information.
 
 ### Troubleshooting
 

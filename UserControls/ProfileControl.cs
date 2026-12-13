@@ -44,6 +44,7 @@ namespace WinFormsApp2.UserControls
             try
             {
                 AutoScrollMinSize = new Size(width + 2 * inset, 0);
+                lblProfileSubtitle.Top = lblProfileTitle.Bottom + Scale(3);
                 btnEditProfile.Left = offset + inset + width - btnEditProfile.Width;
                 pnlProfileInfo.Width = pnlPersonalInfo.Width = width;
                 foreach (Label label in new[] { lblUserName, lblEmail, lblUserRole })
@@ -57,6 +58,12 @@ namespace WinFormsApp2.UserControls
                 {
                     card.Left = left;
                     card.Width = cardWidth;
+                    var lines = card.Controls.OfType<Label>().OrderByDescending(l => l.Font.Size).ToArray();
+                    if (lines.Length == 2)
+                    {
+                        lines[0].Top = Math.Max(0, (card.Height - lines[0].Height - lines[1].Height) / 2);
+                        lines[1].Top = lines[0].Bottom;
+                    }
                     foreach (Label label in card.Controls.OfType<Label>())
                         label.Left = Math.Max(0, (cardWidth - label.Width) / 2);
                     left += cardWidth + gap;
@@ -69,6 +76,9 @@ namespace WinFormsApp2.UserControls
                     label.AutoSize = false;
                     label.AutoEllipsis = true;
                     label.Width = width / 2 - inset - gap;
+                    label.Height = label.Font.Height + 5;
+                    label.UseMnemonic = false;
+                    label.TextAlign = ContentAlignment.MiddleLeft;
                 }
             }
             finally

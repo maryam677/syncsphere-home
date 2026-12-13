@@ -15,6 +15,7 @@ namespace WinFormsApp2.Popups
         public LogoutConfirmForm()
         {
             InitializeComponent();
+            CancelButton = btnCancel;
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this, popup: true);
         }
 

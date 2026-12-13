@@ -107,6 +107,10 @@ namespace WinFormsApp2
                 foreach (Button button in navigation)
                     button.SetBounds(left, button.Top, width, btnHome.Height);
             }
+            lblAppName.Text = "SyncSphere";
+            lblAppSubtitle.Text = "Smart Home";
+            lblAppSubtitle.Top = lblAppName.Bottom;
+            lblAppSubtitle.Left = lblAppName.Left;
             int connectionInset = pnlHeader.ClientSize.Width - lblConnection.Left;
             void AlignHeader()
             {

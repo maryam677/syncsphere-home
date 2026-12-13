@@ -13,6 +13,7 @@ namespace WinFormsApp2.Popups
         public CreateRuleForm()
         {
             InitializeComponent();
+            lblSubtitle.Top = lblTitle.Bottom + 2;
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this, popup: true);
 
             StartPosition = FormStartPosition.CenterParent;

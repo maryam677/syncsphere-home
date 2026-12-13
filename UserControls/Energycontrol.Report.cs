@@ -22,7 +22,7 @@ namespace SmartHome
         private Button? btnGenerateEnergyReport;
         private Button? btnCancelEnergyReport;
         private Button? btnExportEnergyReport;
-        private ProgressBar? pbEnergyReport;
+        private WinFormsApp2.Controls.SimpleProgressBar? pbEnergyReport;
         private Label? lblEnergyReportPercent;
         private Label? lblEnergyReportStatus;
         private Label? lblEnergyReportStats;
@@ -54,8 +54,8 @@ namespace SmartHome
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand,
-                Location = new Point(376, 34),
-                Size = new Size(185, 36)
+                Location = new Point(lblsticker.Right + 8, lblMan.Top),
+                Size = new Size(Math.Max(100, lbldate.Left - lblsticker.Right - 16), 36)
             };
             btnJumpEnergyReport.FlatAppearance.BorderSize = 0;
             btnJumpEnergyReport.Click += (_, _) => ScrollToEnergyReportPanel();
@@ -64,7 +64,7 @@ namespace SmartHome
             UiRoundHelper.ApplyRoundedRegion(btnJumpEnergyReport, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
 
             // Full-width Energy Report Card below existing energy panels
-            pnlEnergyReport = new Panel
+            pnlEnergyReport = new WinFormsApp2.Controls.RoundedCard
             {
                 Name = "pnlEnergyReport",
                 BackColor = Color.FromArgb(20, 27, 60),
@@ -74,7 +74,7 @@ namespace SmartHome
 
             Label lblReportHeading = new Label
             {
-                Text = "Energy Consumption Report & Analytics (Background Task)",
+                Text = "Energy consumption report",
                 Font = reportTitleFont,
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
@@ -84,7 +84,7 @@ namespace SmartHome
 
             Label lblReportSubtitle = new Label
             {
-                Text = "Runs asynchronously via Task.Run + async/await with reading-based IProgress<T> and CancellationTokenSource cancellation (includes simulated usage).",
+                Text = "Select a period to analyze recorded consumption, including simulated usage.",
                 Font = reportSubFont,
                 ForeColor = Color.FromArgb(184, 179, 218),
                 BackColor = Color.Transparent,
@@ -178,13 +178,13 @@ namespace SmartHome
             btnExportEnergyReport.Click += BtnExportEnergyReport_Click;
 
             // Progress Bar + Percentage + State Status Label
-            pbEnergyReport = new ProgressBar
+            pbEnergyReport = new WinFormsApp2.Controls.SimpleProgressBar
             {
                 Name = "pbEnergyReport",
-                Minimum = 0,
+                BarColor = Color.FromArgb(123, 72, 246),
                 Maximum = 100,
                 Value = 0,
-                Style = ProgressBarStyle.Continuous,
+                AccessibleRole = AccessibleRole.ProgressBar,
                 Location = new Point(20, 72),
                 Size = new Size(1465, 18)
             };
@@ -326,7 +326,53 @@ namespace SmartHome
             UiRoundHelper.ApplyRoundedRegion(btnCancelEnergyReport, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
             UiRoundHelper.ApplyRoundedRegion(btnExportEnergyReport, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
 
-            AutoScrollMinSize = new Size(1603, 1485);
+            foreach (DataGridViewColumn column in dgvEnergyReport.Columns)
+            {
+                column.MinimumWidth = column.Index < 2 ? 108 : 94;
+                column.SortMode = DataGridViewColumnSortMode.NotSortable; // keep the aggregate row last
+            }
+            lblEnergyReportStatus.AutoEllipsis = lblEnergyReportStats.AutoEllipsis = true;
+            lblReportSummaryBanner.AutoEllipsis = true;
+            void ArrangeReport()
+            {
+                int gap = WinFormsApp2.Controls.RoundedUIHelper.ScalePixels(this, 14);
+                int width = Math.Max(620, ClientSize.Width - 2 * gap - SystemInformation.VerticalScrollBarWidth);
+                int y = Math.Max(pnlmydev.Bottom, Math.Max(pnlback.Bottom, pnlenergysum.Bottom)) + gap;
+                int inner = width - 2 * gap;
+                int line = reportBodyFont.Height + 8;
+                pnlEnergyReport.SuspendLayout();
+                try
+                {
+                    lblReportHeading.Location = new Point(gap, gap);
+                    lblReportSubtitle.Location = new Point(gap, lblReportHeading.Bottom + 2);
+                    int row = lblReportSubtitle.Bottom + gap;
+                    lblPeriod.Location = new Point(gap, row + 6);
+                    cmbEnergyReportPeriod.SetBounds(lblPeriod.Right + 8, row + 4, inner / 4, line);
+                    int left = cmbEnergyReportPeriod.Right + gap;
+                    int buttonWidth = (width - left - 3 * gap) / 3;
+                    foreach (var button in new[] { btnGenerateEnergyReport, btnCancelEnergyReport, btnExportEnergyReport })
+                    {
+                        button.SetBounds(left, row, buttonWidth, line + 10);
+                        left += buttonWidth + gap;
+                    }
+                    row = btnGenerateEnergyReport.Bottom + gap;
+                    lblEnergyReportPercent.SetBounds(width - gap - 65, row, 65, line);
+                    pbEnergyReport.SetBounds(gap, row + 5, inner - 72, line - 10);
+                    lblEnergyReportStatus.SetBounds(gap, row + line, inner * 3 / 5, line);
+                    lblEnergyReportStats.SetBounds(lblEnergyReportStatus.Right, row + line, inner * 2 / 5, line);
+                    lblReportSummaryBanner.SetBounds(gap, row + 2 * line, inner, 2 * line);
+                    dgvEnergyReport.SetBounds(gap, lblReportSummaryBanner.Bottom + gap, inner, 9 * line);
+                    lblInsightsHeader.Location = new Point(gap, dgvEnergyReport.Bottom + gap);
+                    lstEnergyReportLog.SetBounds(gap, lblInsightsHeader.Bottom + 4, inner, 4 * line);
+                    pnlEnergyReport.SetBounds(gap + AutoScrollPosition.X, y, width, lstEnergyReportLog.Bottom + gap);
+                }
+                finally { pnlEnergyReport.ResumeLayout(); }
+                AutoScrollMinSize = new Size(pnlchart.Right - AutoScrollPosition.X + gap,
+                    pnlEnergyReport.Bottom - AutoScrollPosition.Y + gap);
+            }
+            SizeChanged += (_, _) => ArrangeReport();
+            Load += (_, _) => ArrangeReport();
+            ArrangeReport();
             UpdateEnergyReportServiceStatsLabel();
         }
 
@@ -335,7 +381,7 @@ namespace SmartHome
             if (pnlEnergyReport == null || IsDisposed)
                 return;
 
-            ScrollControlIntoView(pnlEnergyReport);
+            AutoScrollPosition = new Point(0, pnlEnergyReport.Top - AutoScrollPosition.Y);
             pnlEnergyReport.Focus();
         }
 
@@ -646,7 +692,7 @@ namespace SmartHome
                 {
                     lblReportSummaryBanner.Text =
                         $"Period: {result.PeriodLabel}   |   " +
-                        $"Total: {result.TotalEnergyKWh:0.00##} kWh   |   " +
+                        $"Total: {EnergyPowerModel.FormatUsage(result.TotalEnergyKWh)}   |   " +
                         $"Cost: {Cost(result.TotalCost)}   |   " +
                         $"CO₂: {Co2(result.TotalCo2Kg)}   |   " +
                         $"30-Day Est: {Cost(result.ProjectedMonthlyCost)}   |   " +
@@ -668,8 +714,8 @@ namespace SmartHome
                                 item.DeviceName,
                                 item.RoomName,
                                 item.ReadingsCount,
-                                $"{item.TotalEnergyKWh:0.00##} kWh",
-                                $"{item.AverageDailyKWh:0.00##} kWh",
+                                EnergyPowerModel.FormatUsage(item.TotalEnergyKWh),
+                                EnergyPowerModel.FormatUsage(item.AverageDailyKWh),
                                 Cost(item.EstimatedCost),
                                 Co2(item.Co2EmissionsKg),
                                 $"{item.SharePercentage:0.0}%",
@@ -689,8 +735,8 @@ namespace SmartHome
                             $"TOTAL ({result.Devices.Count} Devices)",
                             $"{result.Rooms.Count} Rooms",
                             result.TotalReadingsAnalyzed,
-                            $"{result.TotalEnergyKWh:0.00##} kWh",
-                            $"{result.ProjectedMonthlyEnergyKWh / 30m:0.00##} kWh",
+                            EnergyPowerModel.FormatUsage(result.TotalEnergyKWh),
+                            EnergyPowerModel.FormatUsage(result.ProjectedMonthlyEnergyKWh / 30m),
                             $"{Cost(result.TotalCost)}",
                             $"{Co2(result.TotalCo2Kg)}",
                             result.TotalEnergyKWh > 0 ? "100.0%" : "0.0%",
@@ -778,7 +824,7 @@ namespace SmartHome
                     : "";
 
                 lblEnergyReportStats.Text =
-                    $"Runs — Completed: {stats.CompletedCount} | Cancelled: {stats.CancelledCount} | Failed: {stats.FailedCount}{lastText}";
+                    $"Done {stats.CompletedCount} | Cancelled {stats.CancelledCount} | Failed {stats.FailedCount}{lastText}";
             });
         }
 

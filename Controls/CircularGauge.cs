@@ -18,7 +18,9 @@ namespace WinFormsApp2.Controls
             get { return value; }
             set
             {
-                this.value = Math.Max(0, Math.Min(100, value));
+                int next = Math.Clamp(value, 0, 100);
+                if (this.value == next) return;
+                this.value = next;
                 Invalidate();
             }
         }
@@ -48,12 +50,14 @@ namespace WinFormsApp2.Controls
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int margin = Thickness / 2 + 2;
-            Rectangle rect = new Rectangle(margin, margin, Width - margin * 2 - 1, Height - margin * 2 - 1);
+            int side = Math.Min(Width, Height);
+            int stroke = Math.Clamp(Thickness, 1, Math.Max(1, side / 4));
+            int margin = stroke / 2 + 2;
+            Rectangle rect = new Rectangle((Width - side) / 2 + margin, (Height - side) / 2 + margin, side - margin * 2 - 1, side - margin * 2 - 1);
             if (rect.Width <= 0 || rect.Height <= 0) return;
 
             // Background ring
-            using (Pen trackPen = new Pen(ThemeManager.Line(TrackColor), Thickness))
+            using (Pen trackPen = new Pen(ThemeManager.Line(TrackColor), stroke))
             {
                 g.DrawEllipse(trackPen, rect);
             }
@@ -62,7 +66,7 @@ namespace WinFormsApp2.Controls
             float sweep = value / 100f * 360f;
             if (sweep > 0)
             {
-                using (Pen progressPen = new Pen(ProgressColor, Thickness))
+                using (Pen progressPen = new Pen(ProgressColor, stroke))
                 {
                     progressPen.StartCap = LineCap.Round;
                     progressPen.EndCap = LineCap.Round;
@@ -74,7 +78,7 @@ namespace WinFormsApp2.Controls
             using (Font iconFont = new Font("Segoe MDL2 Assets", 13f))
             using (Font textFont = new Font("Segoe UI", 13f, FontStyle.Bold))
             using (SolidBrush iconBrush = new SolidBrush(ThemeManager.Accent(Color.FromArgb(192, 132, 252))))
-            using (SolidBrush textBrush = new SolidBrush(ForeColor))
+            using (SolidBrush textBrush = new SolidBrush(ThemeManager.Text(ForeColor)))
             using (StringFormat center = new StringFormat())
             {
                 center.Alignment = StringAlignment.Center;

@@ -509,7 +509,7 @@ namespace WinFormsApp2.classes
                     }
 
                     string peakSummary = overallPeakHour >= 0
-                        ? $"{DateTime.Today.AddHours(overallPeakHour).ToString("h:00 tt", CultureInfo.InvariantCulture)} ({overallPeakEnergy.ToString("0.00##", CultureInfo.InvariantCulture)} kWh)"
+                        ? $"{DateTime.Today.AddHours(overallPeakHour).ToString("h:00 tt", CultureInfo.InvariantCulture)} ({overallPeakEnergy.ToString("0.00######", CultureInfo.InvariantCulture)} kWh)"
                         : "No peak recorded";
 
                     decimal totalCost = grandTotalEnergy * electricityRate;
@@ -536,29 +536,29 @@ namespace WinFormsApp2.classes
                         if (sortedDevices.Count > 0 && sortedDevices[0].TotalEnergyKWh > 0m)
                         {
                             var top = sortedDevices[0];
-                            insights.Add($"Top consumer: {top.DeviceName} in {top.RoomName} using {top.TotalEnergyKWh:0.00##} kWh ({top.SharePercentage:0.0}% of total).");
+                            insights.Add($"Top consumer: {top.DeviceName} in {top.RoomName} using {top.TotalEnergyKWh:0.00######} kWh ({top.SharePercentage:0.0}% of total).");
                         }
 
                         if (roomItems.Count > 0 && roomItems[0].TotalEnergyKWh > 0m)
                         {
                             var topRoom = roomItems[0];
-                            insights.Add($"Highest-usage room: {topRoom.RoomName} ({topRoom.TotalEnergyKWh:0.00##} kWh · {topRoom.EstimatedCost:F2} {currencyCode}).");
+                            insights.Add($"Highest-usage room: {topRoom.RoomName} ({topRoom.TotalEnergyKWh:0.00######} kWh · {topRoom.EstimatedCost:F2} {currencyCode}).");
                         }
 
                         insights.Add($"Eco Mode is {(isEcoModeEnabled ? "on" : "off")}. " +
                             (hasRecordedSavings
-                                ? $"Savings recorded for this period: {ecoSavingsKWh:0.0000} kWh."
+                                ? $"Savings recorded for this period: {ecoSavingsKWh:0.0000####} kWh."
                                 : "No historical Eco savings were recorded for this period."));
 
                         if (solarReadingTime.HasValue)
-                            insights.Add($"Latest stored solar reading in this period: {solarGenerationKWh:0.00##} kWh " +
+                            insights.Add($"Latest stored solar reading in this period: {solarGenerationKWh:0.00######} kWh " +
                                 $"at {solarReadingTime:g}. Grid and battery supply are unmetered.");
 
                         insights.Add("Data source note: Recorded readings include simulated device estimates rather than physical hardware meter measurements.");
                     }
 
                     if (previousPeriodEnergy is decimal previousEnergy)
-                        insights.Add($"Previous equivalent period: {previousEnergy:0.00##} kWh · " +
+                        insights.Add($"Previous equivalent period: {previousEnergy:0.00######} kWh · " +
                             $"change: {grandTotalEnergy - previousEnergy:+0.00##;-0.00##;0} kWh.");
 
                     cancellationToken.ThrowIfCancellationRequested();

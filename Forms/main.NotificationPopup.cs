@@ -175,7 +175,7 @@ namespace WinFormsApp2
                 notificationPopupList.ClientSize.Width - 24
             );
 
-            Panel card = new Panel
+            Panel card = new WinFormsApp2.Controls.RoundedCard
             {
                 Width = cardWidth,
                 Height = 76,

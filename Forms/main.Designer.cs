@@ -100,7 +100,7 @@
             btnlight.Name = "btnlight";
             btnlight.Size = new Size(200, 56);
             btnlight.TabIndex = 9;
-            btnlight.Text = "light";
+            btnlight.Text = "Lighting";
             btnlight.TextAlign = ContentAlignment.MiddleLeft;
             btnlight.UseVisualStyleBackColor = true;
             btnlight.Click += btnlight_Click;

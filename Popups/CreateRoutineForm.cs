@@ -41,6 +41,7 @@ namespace WinFormsApp2.Popups
         public CreateRoutineForm()
         {
             InitializeComponent();
+            lblSubtitle.Top = lblTitle.Bottom + 2;
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this, popup: true);
 
             InitializeRoutineForm();

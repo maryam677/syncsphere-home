@@ -18,26 +18,8 @@ namespace WinFormsApp2.Controls
         private static readonly ConditionalWeakTable<Panel, object> customPanels = new();
         private static readonly ConditionalWeakTable<Control, object> exclusions = new();
 
-        public static GraphicsPath CreatePath(RectangleF bounds, float radius)
-        {
-            var path = new GraphicsPath();
-            if (bounds.Width <= 0 || bounds.Height <= 0)
-                return path;
-
-            float diameter = Math.Min(Math.Max(0, 2 * radius), Math.Min(bounds.Width, bounds.Height));
-            if (diameter == 0)
-            {
-                path.AddRectangle(bounds);
-                return path;
-            }
-
-            path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
-            path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
-            path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
-            path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
+        public static GraphicsPath CreatePath(RectangleF bounds, float radius) =>
+            RoundedCard.CreatePath(bounds, radius);
 
         internal static float ScaleRadius(Control control, int radius) => radius * control.DeviceDpi / 96f;
 

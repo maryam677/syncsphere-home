@@ -3,7 +3,8 @@ using Microsoft.Data.SqlClient;
 using WinFormsApp2.classes;
 using Server = server::SmartHomeServer.Networking.TcpServerService;
 
-if (args.Length != 1 || !System.Text.RegularExpressions.Regex.IsMatch(args[0], @"\ASyncAudit_[A-Za-z0-9_]+\z"))
+bool peerMode = args.Length == 2 && args[1] == "--peer";
+if ((!peerMode && args.Length != 1) || !System.Text.RegularExpressions.Regex.IsMatch(args[0], @"\ASyncAudit_[A-Za-z0-9_]+\z"))
     throw new ArgumentException("Supply an isolated SyncAudit_ database created with Install.ps1.");
 var cs = $@"Server=(localdb)\MSSQLLocalDB;Database={args[0]};Integrated Security=True;Encrypt=False;";
 Environment.SetEnvironmentVariable("SYNCSPHERE_CLIENT_CONNECTION_STRING", cs);
@@ -12,6 +13,12 @@ static void Check(bool ok, string name)
 {
     if (!ok) throw new Exception(name);
     Console.WriteLine("PASS " + name);
+}
+
+if (peerMode)
+{
+    await ExtendedChecks.ReceiveInSeparateProcess();
+    return;
 }
 
 using var db = DatabaseConnection.GetConnection();
@@ -49,9 +56,12 @@ try
     Check(host.GetConnectedClients().Length == 2 && a.IsAuthenticated && b.IsAuthenticated,"two authenticated TCP clients");
     var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     b.StructuredMessageReceived += m => { if (m.DeviceId == id && m.IsOn == true) received.TrySetResult(true); };
+    using var child = await ExtendedChecks.StartPeer(args[0],email,password,uid,id);
     var reply = await a.RequestAsync(new() {Type="DEVICE_CONTROL", RequestId=Guid.NewGuid().ToString("N"), DeviceId=id, IsOn=true});
     Check(reply.Success == true && await received.Task.WaitAsync(TimeSpan.FromSeconds(5)) &&
         DeviceRepository.LoadDevices().Single().IsOn,"SQL power change and peer update");
+    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+    Check(child.ExitCode == 0,"independent client process received update and read persisted device");
     using (var probe = new System.Net.Sockets.TcpClient())
     {
         await probe.ConnectAsync("127.0.0.1",port);
@@ -124,11 +134,21 @@ int unread = NotificationService.GetUnreadCount(uid);
 var alert = await SecurityTransitions.ApplyAsync(db,uid,"MANUAL_ALERT",zone,null,null,false,"Check","Warning",default);
 Check(alert.Notified && NotificationService.GetUnreadCount(uid) == unread+1 &&
     (await security.LoadForUserAsync(uid)).History.Count > 0,"security event and unread notification");
+await ExtendedChecks.CancelReport(reports, uid);
 await CheckWindows();
+string replacement = Guid.NewGuid().ToString("N");
+Check(!await WinFormsApp2.Popups.ChangePasswordForm.TryChangeAsync(uid,"wrong",replacement),
+    "reject wrong current password");
+Check(await WinFormsApp2.Popups.ChangePasswordForm.TryChangeAsync(uid,password,replacement) &&
+    !await WinFormsApp2.Popups.ChangePasswordForm.TryChangeAsync(uid,password,Guid.NewGuid().ToString("N")),
+    "password replacement and stale password rejection");
+await ExtendedChecks.Schedules(db, uid, id);
+await ExtendedChecks.History(db,uid,id,reports);
 UserSession.Logout();
 SqlConnection.ClearAllPools();
 UserSession.Login(uid,"Check",email);
 Check(DeviceRepository.LoadDevices().Single().Name == "Desk, West","session reload");
+await ExtendedChecks.Sensors(db,uid,room,zone);
 Check(DeviceRepository.Delete(id,DeviceRepository.PreviewDelete(id)!) == DeviceDeleteResult.Deleted,"device cleanup");
 Check(RoomRepository.Delete(RoomRepository.PreviewDelete(room)!) == RoomDeleteResult.Deleted,"room cleanup");
 UserSession.Logout();
@@ -153,20 +173,66 @@ static Task CheckWindows()
             using var registration = new WinFormsApp2.Forms.RegesterForm();
             using var console = new server::SmartHomeServer.SmartHomeServer();
             using var shell = new WinFormsApp2.main();
+            shell.WindowState = FormWindowState.Normal;
+            shell.Size = new Size(1366,768);
             shell.ShowInTaskbar = false;
             shell.Opacity = 0;
             shell.Shown += async (_, _) =>
             {
                 try
                 {
+                    Console.WriteLine($"DISPLAY {shell.DeviceDpi} DPI");
+                    console.ShowInTaskbar = false;
+                    console.Opacity = 0;
+                    console.Show();
+                    console.Controls.Find("txtPort",true).Single().Text = "49315";
+                    var startServer = (Button)console.Controls.Find("btnStartServer",true).Single();
+                    var stopServer = (Button)console.Controls.Find("btnStopServer",true).Single();
+                    startServer.PerformClick();
+                    await Task.Delay(150);
+                    Check(stopServer.Enabled && !startServer.Enabled, "server GUI start");
+                    stopServer.PerformClick();
+                    for (int i=0;i<60 && !startServer.Enabled;i++) await Task.Delay(50);
+                    Check(startServer.Enabled && !stopServer.Enabled, "server GUI stop");
+                    ExtendedChecks.Render(console,"server");
+                    console.Hide();
+                    ExtendedChecks.Dialogs();
                     var area = shell.Controls.Find("pnlMainArea",true).Single();
                     foreach (string name in new[]{"btnRooms","btnDevices","btnlight","btnenergy","btnautomation","btnsecurity","btnHome","btnDevices"})
                     {
                         var old = area.Controls[0];
                         ((Button)shell.Controls.Find(name,true).Single()).PerformClick();
                         await Task.Delay(450);
+                        ExtendedChecks.Render(shell, name);
+                        ExtendedChecks.CheckLayout(shell, name);
                         Check(area.Controls.Count > 0 && old != area.Controls[0],name);
                         shell.Size = new Size(1150,760);
+                        if (name == "btnenergy")
+                        {
+                            Button Action(string key) => (Button)area.Controls.Find(key,true).Single();
+                            Action("btnJumpEnergyReport").PerformClick();
+                            Action("btnGenerateEnergyReport").PerformClick();
+                            for (int i=0;i<100 && !Action("btnExportEnergyReport").Enabled;i++) await Task.Delay(100);
+                            Check(Action("btnExportEnergyReport").Enabled,"Energy page generated report ready to export");
+                            ExtendedChecks.Render(shell,"report");
+                        }
+                        if (name == "btnautomation")
+                        {
+                            ((Button)area.Controls.Find("btnJumpWorkerMonitor",true).Single()).PerformClick();
+                            await Task.Delay(150);
+                            ExtendedChecks.Render(shell,"worker");
+                        }
+                        if (name == "btnHome")
+                        {
+                            Button refresh = (Button)area.Controls.Find("btnDashboardRefreshNow",true).Single();
+                            Button cancel = (Button)area.Controls.Find("btnDashboardCancelSync",true).Single();
+                            for (int i=0;i<100 && !refresh.Enabled;i++) await Task.Delay(50);
+                            refresh.PerformClick();
+                            bool started = cancel.Enabled;
+                            cancel.PerformClick();
+                            for (int i=0;i<100 && !refresh.Enabled;i++) await Task.Delay(50);
+                            Check(started && refresh.Enabled && !cancel.Enabled,"Home refresh and cancel recovery");
+                        }
                         if (name != "btnsecurity") continue;
                         var grid = Descendants(area).OfType<DataGridView>().Single(g => g.DataSource is System.Data.DataView);
                         for (int i=0; grid.Rows.Count==0 && i<50; i++) await Task.Delay(100);
@@ -189,10 +255,21 @@ static Task CheckWindows()
                     {
                         var old = area.Controls[0];
                         var button = (Button)shell.Controls.Find(name,true).Single();
-                        button.Parent!.Show();
+                        if (name == "btnViewAllNotifications")
+                        {
+                            ((Button)shell.Controls.Find("btnNotifications",true).Single()).PerformClick();
+                            for (int i=0;i<50 && !Descendants(button.Parent!).OfType<WinFormsApp2.Controls.RoundedCard>().Any();i++)
+                                await Task.Delay(50);
+                            Check(button.Visible && Descendants(button.Parent!).OfType<WinFormsApp2.Controls.RoundedCard>().Any(),
+                                "bell opens populated popup");
+                            ExtendedChecks.Render(shell,"bell");
+                        }
+                        else button.Parent!.Show();
                         button.PerformClick();
                         await Task.Delay(400);
                         Check(old != area.Controls[0],name);
+                        ExtendedChecks.Render(shell, name);
+                        ExtendedChecks.CheckLayout(shell, name);
                     }
                     foreach (var name in new[]{"btnUnread","btnAll","btnMarkAllRead"})
                     {
@@ -200,18 +277,39 @@ static Task CheckWindows()
                         await Task.Delay(250);
                     }
                     Check(NotificationService.GetUnreadCount(UserSession.UserID)==0,"mark all read");
+                    await ThemeManager.SaveAsync(UserSession.UserID, ThemeManager.Light);
+                    foreach (string key in new[] {"btnRooms","btnDevices","btnenergy","btnlight","btnautomation","btnHome"})
+                    {
+                        ((Button)shell.Controls.Find(key,true).Single()).PerformClick();
+                        await Task.Delay(220);
+                        ExtendedChecks.Render(shell,key+"Light");
+                        Check(ThemeManager.IsLight && area.Controls[0].BackColor.GetBrightness() > .6f,key+" light surface");
+                    }
+                    await ThemeManager.SaveAsync(UserSession.UserID, ThemeManager.Dark);
+                    var menu = shell.Controls.Find("pnlProfileMenu",true).Single();
+                    menu.Show();
+                    shell.BeginInvoke(() =>
+                    {
+                        var prompt = Application.OpenForms.OfType<WinFormsApp2.Popups.LogoutConfirmForm>().Single();
+                        ((Button)prompt.Controls.Find("btnsave",true).Single()).PerformClick();
+                    });
+                    ((Button)shell.Controls.Find("btnLogout",true).Single()).PerformClick();
                 }
-                catch (Exception ex) { done.TrySetException(ex); }
-                finally { shell.Close(); }
+                catch (Exception ex)
+                {
+                    done.TrySetException(ex);
+                    if (!shell.IsDisposed) shell.Close();
+                }
             };
             Application.Run(shell);
+            Check(shell.IsDisposed, "confirmed logout disposes shell");
             done.TrySetResult();
         }
         catch (Exception ex) { done.TrySetException(ex); }
     }) { IsBackground=true };
     thread.SetApartmentState(ApartmentState.STA);
     thread.Start();
-    return done.Task.WaitAsync(TimeSpan.FromSeconds(45));
+    return done.Task.WaitAsync(TimeSpan.FromSeconds(95));
 
     static IEnumerable<Control> Descendants(Control root) =>
         root.Controls.Cast<Control>().SelectMany(c => Descendants(c).Prepend(c));

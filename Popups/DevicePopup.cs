@@ -17,6 +17,21 @@ namespace Smarthome_net9
             btnon.Click += btnOn_Click;
             btnoff.Click += btnOff_Click;
             CancelButton = btnclose;
+            int gap = WinFormsApp2.Controls.RoundedUIHelper.ScalePixels(this, 12);
+            int buttonWidth = (ClientSize.Width - gap * 3) / 2;
+            int buttonHeight = Math.Max(btnon.Font.Height + 12, btnon.Height);
+            int top = lblroom.Bottom + gap;
+            btnon.SetBounds(gap, top, buttonWidth, buttonHeight);
+            btnoff.SetBounds(btnon.Right + gap, top, buttonWidth, buttonHeight);
+            btnclose.SetBounds(gap, btnon.Bottom + gap, ClientSize.Width - gap * 2, buttonHeight);
+            ClientSize = new Size(ClientSize.Width, btnclose.Bottom + gap);
+            WinFormsApp2.Controls.RoundedUIHelper.Apply(this, WinFormsApp2.Controls.RoundedUIHelper.PopupRadius);
+            foreach (Button button in new[] { btnon, btnoff, btnclose })
+            {
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderColor = Color.MediumPurple;
+                button.FlatAppearance.BorderSize = 1;
+            }
 
             foreach (Label label in new[] { lblname, lblroom })
             {
@@ -28,7 +43,10 @@ namespace Smarthome_net9
             Paint += (_, e) =>
             {
                 using var border = new Pen(ThemeManager.Line(Color.MediumPurple));
-                e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var outline = WinFormsApp2.Controls.RoundedUIHelper.CreatePath(
+                    new Rectangle(0, 0, Width - 1, Height - 1), WinFormsApp2.Controls.RoundedUIHelper.ScaleRadius(this, 16));
+                e.Graphics.DrawPath(border, outline);
             };
         }
 

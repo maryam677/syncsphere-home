@@ -251,7 +251,7 @@ namespace WinFormsApp2
             bool isEnabled =
                 Convert.ToBoolean(row["IsEnabled"]);
 
-            Panel card = new Panel
+            Panel card = new WinFormsApp2.Controls.RoundedCard
             {
                 Size = new Size(307, 228),
 
@@ -504,7 +504,6 @@ namespace WinFormsApp2
             card.Controls.Add(btnRunNow);
             card.Controls.Add(btnDetails);
 
-            UiRoundHelper.ApplyRoundedRegion(card, WinFormsApp2.Controls.RoundedUIHelper.CardRadius);
 
             return card;
         }
@@ -943,7 +942,7 @@ namespace WinFormsApp2
                 actionType += " - " + actionValue;
             }
 
-            Panel ruleRow = new Panel
+            Panel ruleRow = new WinFormsApp2.Controls.RoundedCard
             {
                 Width = Math.Max(
                     100,
@@ -1107,11 +1106,6 @@ namespace WinFormsApp2
             {
                 ArrangeRow();
             };
-
-            UiRoundHelper.ApplyRoundedRegion(
-                ruleRow,
-                WinFormsApp2.Controls.RoundedUIHelper.CardRadius
-            );
 
             UiRoundHelper.ApplyRoundedRegion(
                 btnToggle,

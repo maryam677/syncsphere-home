@@ -11,6 +11,7 @@ namespace WinFormsApp2.Popups
         public ChangePasswordForm()
         {
             InitializeComponent();
+            lblSubtitle.Top = lblTitle.Bottom + 2;
             WinFormsApp2.Controls.RoundedUIHelper.ApplyToForm(this, popup: true);
 
             btnUpdatePassword.Click += btnUpdatePassword_Click;
@@ -19,7 +20,7 @@ namespace WinFormsApp2.Popups
             CancelButton = btnCancel;
         }
 
-        private void btnUpdatePassword_Click(
+        private async void btnUpdatePassword_Click(
             object? sender, EventArgs e)
         {
             if (!UserSession.IsLoggedIn)
@@ -66,59 +67,13 @@ namespace WinFormsApp2.Popups
 
             try
             {
-                // Get current password hash
-                object? result = DatabaseHelper.ExecuteScalar(
-                    @"SELECT PasswordHash
-                      FROM dbo.Users
-                      WHERE UserID = @UserID",
-
-                    new SqlParameter(
-                        "@UserID", UserSession.UserID)
-                );
-
-                if (result == null || result == DBNull.Value)
+                Enabled = false;
+                bool changed = await TryChangeAsync(UserSession.UserID, currentPassword, newPassword);
+                if (IsDisposed) return;
+                if (!changed)
                 {
-                    MessageBox.Show("User not found.");
-                    return;
-                }
-
-                string storedHash = result.ToString() ?? "";
-
-                // Verify current password
-                if (!PasswordHelper.VerifyPassword(
-                    currentPassword, storedHash))
-                {
-                    MessageBox.Show(
-                        "Current password is incorrect.");
-
                     txtCurrentPassword.Clear();
-                    txtCurrentPassword.Focus();
-                    return;
-                }
-
-                // Hash new password
-                string newHash =
-                    PasswordHelper.HashPassword(newPassword);
-
-                // Update password
-                int rows = DatabaseHelper.ExecuteNonQuery(
-                    @"UPDATE dbo.Users
-                      SET PasswordHash = @NewHash
-                      WHERE UserID = @UserID
-                        AND PasswordHash = @OldHash",
-
-                    new SqlParameter("@NewHash", newHash),
-
-                    new SqlParameter(
-                        "@UserID", UserSession.UserID),
-
-                    new SqlParameter("@OldHash", storedHash)
-                );
-
-                if (rows != 1)
-                {
-                    MessageBox.Show(
-                        "Password could not be updated. Please try again.");
+                    MessageBox.Show(this, "Check your current password and try again.", Text);
                     return;
                 }
 
@@ -143,6 +98,30 @@ namespace WinFormsApp2.Popups
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
+            finally
+            {
+                if (!IsDisposed) Enabled = true;
+            }
+        }
+
+        internal static async Task<bool> TryChangeAsync(int userId, string current, string next)
+        {
+            if (userId <= 0 || UserSession.UserID != userId || next.Length < 8 ||
+                string.IsNullOrWhiteSpace(next) || current == next) return false;
+
+            object? stored = await DatabaseHelper.ExecuteScalarAsync(
+                "SELECT PasswordHash FROM dbo.Users WHERE UserID = @id", default,
+                new SqlParameter("@id", userId));
+            if (stored is not string hash) return false;
+            string? replacement = await Task.Run(() => PasswordHelper.VerifyPassword(current, hash)
+                ? PasswordHelper.HashPassword(next) : null);
+            if (replacement is null || UserSession.UserID != userId) return false;
+
+            return await DatabaseHelper.ExecuteNonQueryAsync("""
+                UPDATE dbo.Users SET PasswordHash = @newHash
+                WHERE UserID = @id AND PasswordHash COLLATE Latin1_General_100_BIN2 = @oldHash;
+                """, default, new SqlParameter("@id", userId),
+                new SqlParameter("@newHash", replacement), new SqlParameter("@oldHash", hash)) == 1;
         }
     }
 }

@@ -26,7 +26,7 @@ namespace WinFormsApp2
         private Label? lblWorkerCounters;
         private Label? lblBatchStatus;
         private Label? lblBatchPercent;
-        private ProgressBar? pbAutomationBatch;
+        private WinFormsApp2.Controls.SimpleProgressBar? pbAutomationBatch;
         private Button? btnToggleWorker;
         private Button? btnRunAllRoutines;
         private Button? btnCancelBatch;
@@ -62,7 +62,7 @@ namespace WinFormsApp2
             {
                 if (pnlWorkerMonitor != null && !IsDisposed)
                 {
-                    pnlContent.ScrollControlIntoView(pnlWorkerMonitor);
+                    pnlContent.AutoScrollPosition = new Point(0, pnlWorkerMonitor.Top - pnlContent.AutoScrollPosition.Y);
                     pnlWorkerMonitor.Focus();
                 }
             };
@@ -70,7 +70,7 @@ namespace WinFormsApp2
             UiRoundHelper.ApplyRoundedRegion(btnJumpWorkerMonitor, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
 
             // Background Worker Monitor card below rulesPanel & pnlOverview
-            pnlWorkerMonitor = new Panel
+            pnlWorkerMonitor = new WinFormsApp2.Controls.RoundedCard
             {
                 Name = "pnlWorkerMonitor",
                 BackColor = Color.FromArgb(22, 29, 63),
@@ -173,13 +173,13 @@ namespace WinFormsApp2
             btnAsyncReload.FlatAppearance.BorderSize = 0;
             btnAsyncReload.Click += async (_, _) => await ReloadAutomationDataAsync();
 
-            pbAutomationBatch = new ProgressBar
+            pbAutomationBatch = new WinFormsApp2.Controls.SimpleProgressBar
             {
                 Name = "pbAutomationBatch",
-                Minimum = 0,
+                BarColor = Color.FromArgb(123, 72, 246),
                 Maximum = 100,
                 Value = 0,
-                Style = ProgressBarStyle.Continuous,
+                AccessibleRole = AccessibleRole.ProgressBar,
                 Location = new Point(20, 96),
                 Size = new Size(1350, 16)
             };
@@ -233,9 +233,54 @@ namespace WinFormsApp2
             pnlWorkerMonitor.Controls.Add(lstWorkerActivity);
 
             pnlContent.Controls.Add(pnlWorkerMonitor);
-            pnlContent.AutoScrollMinSize = new Size(0, 1295);
+            pnlContent.Dock = DockStyle.Fill;
+            int gap = WinFormsApp2.Controls.RoundedUIHelper.ScalePixels(this, 12);
+            pnlWorkerMonitor.Location = new Point(rulesPanel.Left, Math.Max(rulesPanel.Bottom, pnlOverview.Bottom) + gap);
+            void ArrangeWorker()
+            {
+                int width = Math.Max(620, pnlContent.ClientSize.Width - gap * 2 - SystemInformation.VerticalScrollBarWidth);
+                int line = workerBodyFont.Height + 8;
+                int buttonWidth = (width - 5 * gap) / 4;
+                lblMonitorTitle.Text = "Automation worker";
+                lblMonitorTitle.Location = new Point(gap, gap);
+                int x = gap;
+                foreach (var button in new[] {btnToggleWorker, btnRunAllRoutines, btnCancelBatch, btnAsyncReload})
+                {
+                    button.SetBounds(x, lblMonitorTitle.Bottom + gap, buttonWidth, line + 10);
+                    x += buttonWidth + gap;
+                }
+                int row = btnToggleWorker.Bottom + gap;
+                lblWorkerThreadStatus.SetBounds(gap, row, width - 2 * gap, line);
+                lblWorkerCounters.SetBounds(gap, row + line, width - 2 * gap, line);
+                lblBatchPercent.SetBounds(width - gap - 60, row + line * 2, 60, line);
+                pbAutomationBatch.SetBounds(gap, row + line * 2 + 4, width - 2 * gap - 64, line - 8);
+                lblBatchStatus.SetBounds(gap, row + line * 3, width - 2 * gap, line);
+                lstWorkerActivity.SetBounds(gap, lblBatchStatus.Bottom + gap, width - gap * 2, line * 5);
+                pnlWorkerMonitor.SetBounds(pnlContent.AutoScrollPosition.X + gap, Math.Max(rulesPanel.Bottom, pnlOverview.Bottom) + gap,
+                    width, lstWorkerActivity.Bottom + gap);
+                pnlContent.AutoScrollMinSize = new Size(0, pnlWorkerMonitor.Bottom - pnlContent.AutoScrollPosition.Y + gap);
+            }
+            pnlContent.SizeChanged += (_, _) => ArrangeWorker();
+            ArrangeWorker();
+            foreach (Button button in new[] { btnJumpWorkerMonitor, btnCreateRoutine, btnCreateRule, btnSchedule })
+                button.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            void ArrangeActions()
+            {
+                int x = Math.Max(lblDescription.Right, lblTitle.Right) + gap;
+                foreach (Button button in new[] { btnJumpWorkerMonitor, btnCreateRoutine, btnCreateRule, btnSchedule })
+                {
+                    button.Location = new Point(x, btnCreateRoutine.Top);
+                    button.Width = Math.Max(button.Width, TextRenderer.MeasureText(button.Text, button.Font).Width + gap);
+                    button.Height = btnJumpWorkerMonitor.Height;
+                    x = button.Right + gap;
+                }
+                lblDescription.Top = lblTitle.Bottom;
+                pnlAutomationHeader.Height = Math.Max(lblDescription.Bottom + 2, btnSchedule.Bottom + gap);
+            }
+            Load += (_, _) => ArrangeActions();
+            ArrangeActions();
 
-            UiRoundHelper.ApplyRoundedRegion(pnlWorkerMonitor, WinFormsApp2.Controls.RoundedUIHelper.CardRadius);
+
             UiRoundHelper.ApplyRoundedRegion(btnToggleWorker, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
             UiRoundHelper.ApplyRoundedRegion(btnRunAllRoutines, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);
             UiRoundHelper.ApplyRoundedRegion(btnCancelBatch, WinFormsApp2.Controls.RoundedUIHelper.ButtonRadius);

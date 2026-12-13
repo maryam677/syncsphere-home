@@ -20,6 +20,10 @@ namespace Smarthome_.net9
             lblonn.Cursor = Cursors.Hand;
 
             piclight.Click += ToggleQuickLighting;
+            lbllight.Cursor = lblAC.Cursor = lbltv.Cursor = Cursors.Hand;
+            lbllight.Click += ToggleQuickLighting;
+            lblAC.Click += (_, _) => ToggleQuickDevices("Temperature", "Air conditioner");
+            lbltv.Click += (_, _) => ToggleQuickDevices("TV", "Smart TV");
             lblonn.Click += ToggleQuickLighting;
 
             // Air Conditioning
@@ -191,6 +195,8 @@ namespace Smarthome_.net9
 
         private static string QuickDeviceTypeFilter(string alias) => $"""
             ({alias}.DeviceType IN (@DeviceType, @AlternativeType)
+             OR (@DeviceType = N'Temperature' AND {alias}.DeviceType IN (N'AC', N'Smart AC', N'Smart Air Conditioner'))
+             OR (@DeviceType = N'TV' AND {alias}.DeviceType = N'Television')
              OR (@DeviceType = N'TV' AND {alias}.DeviceType = N'Entertainment'
                  AND {alias}.DeviceName = N'Smart TV'))
             """;
@@ -328,12 +334,12 @@ namespace Smarthome_.net9
                 }
 
                 if (type == "temperature" ||
-                    type == "air conditioner")
+                    type is "air conditioner" or "ac" or "smart ac" or "smart air conditioner")
                 {
                     acOn = true;
                 }
 
-                if (type is "tv" or "smart tv" ||
+                if (type is "tv" or "smart tv" or "television" ||
                     (type == "entertainment" &&
                      string.Equals(row.Field<string>("DeviceName")?.TrimEnd(), "Smart TV", StringComparison.OrdinalIgnoreCase)))
                 {

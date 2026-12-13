@@ -31,6 +31,9 @@ namespace WinFormsApp2.UserControls
                 lifetime.Dispose();
             };
 
+            lblSettingsSubtitle.Text = "Account Settings";
+            lblSettingsTitle.Text = "Manage your account, security and preferences";
+            lblSettingsTitle.Top = lblSettingsSubtitle.Bottom + 2;
             txtName.ReadOnly = true;
             txtEmail.ReadOnly = true;
 
