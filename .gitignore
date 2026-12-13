@@ -6,3 +6,13 @@
 *.user
 *.suo
 Backups/
+
+# Local package restore cache and private developer configuration
+/.nuget/packages/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.mdf
+*.ldf
