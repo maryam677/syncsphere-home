@@ -24,7 +24,7 @@ namespace WinFormsApp2.Forms
             btnGoLogin.Click += btnGoLogin_Click;
         }
 
-        private void btnRegister_Click(object sender, EventArgs e)
+        private async void btnRegister_Click(object? sender, EventArgs e)
         {
             string fullName = txtFullName.Text.Trim();
             string email = txtEmail.Text.Trim();
@@ -77,117 +77,14 @@ namespace WinFormsApp2.Forms
 
             try
             {
-                string passwordHash =
-                    PasswordHelper.HashPassword(password);
-
-                using SqlConnection connection =
-                    DatabaseConnection.GetConnection();
-
-                connection.Open();
-
-                using SqlTransaction transaction =
-                    connection.BeginTransaction(
-                        IsolationLevel.Serializable);
-
-                // Check if email already exists
-                string checkQuery = @"
-                    SELECT COUNT(*)
-                    FROM dbo.Users
-                    WHERE Email = @Email";
-
-                using SqlCommand checkCommand =
-                    new SqlCommand(
-                        checkQuery, connection, transaction);
-
-                checkCommand.Parameters.Add(
-                    "@Email", SqlDbType.NVarChar, 150).Value = email;
-
-                int count = Convert.ToInt32(
-                    checkCommand.ExecuteScalar());
-
-                if (count > 0)
+                Enabled = false;
+                int? id = await Task.Run(() => Registration.Create(fullName, email, password));
+                if (IsDisposed) return;
+                if (id is null)
                 {
-                    transaction.Rollback();
-                    MessageBox.Show("Email already registered.");
+                    MessageBox.Show(this, "Email already registered.");
                     return;
                 }
-
-                // Insert new user
-                string insertUserQuery = @"
-                    INSERT INTO dbo.Users
-                    (
-                        FullName,
-                        Email,
-                        PasswordHash,
-                        CreatedAt,
-                        AccountType,
-                        TermsAcceptedAt
-                    )
-                    OUTPUT INSERTED.UserID
-                    VALUES
-                    (
-                        @FullName,
-                        @Email,
-                        @PasswordHash,
-                        SYSDATETIME(),
-                        'Home Owner',
-                        SYSDATETIME()
-                    )";
-
-                using SqlCommand userCommand =
-                    new SqlCommand(
-                        insertUserQuery, connection, transaction);
-
-                userCommand.Parameters.Add(
-                    "@FullName", SqlDbType.NVarChar, 100).Value =
-                    fullName;
-
-                userCommand.Parameters.Add(
-                    "@Email", SqlDbType.NVarChar, 150).Value =
-                    email;
-
-                userCommand.Parameters.Add(
-                    "@PasswordHash", SqlDbType.NVarChar, 255).Value =
-                    passwordHash;
-
-                int userID = Convert.ToInt32(
-                    userCommand.ExecuteScalar());
-
-                // Create default user settings
-                string settingsQuery = @"
-                    INSERT INTO dbo.UserSettings
-                    (
-                        UserID,
-                        TwoFactorEnabled,
-                        SecurityAlerts,
-                        DeviceNotifications,
-                        AutomationUpdates,
-                        Theme,
-                        Language,
-                        UpdatedAt
-                    )
-                    VALUES
-                    (
-                        @UserID,
-                        0,
-                        1,
-                        1,
-                        1,
-                        'Dark',
-                        'English',
-                        SYSDATETIME()
-                    )";
-
-                using SqlCommand settingsCommand =
-                    new SqlCommand(
-                        settingsQuery, connection, transaction);
-
-                settingsCommand.Parameters.Add(
-                    "@UserID", SqlDbType.Int).Value = userID;
-
-                settingsCommand.ExecuteNonQuery();
-
-                transaction.Commit();
 
                 MessageBox.Show(
                     "Account created successfully!",
@@ -202,14 +99,19 @@ namespace WinFormsApp2.Forms
             {
                 MessageBox.Show("Account already exists.");
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                System.Diagnostics.Trace.TraceError("Registration failed: {0}", ex.GetType().Name);
                 MessageBox.Show(
-                    "Registration failed. Please try again.");
+                    "Registration failed. Check your database connection and try again.");
+            }
+            finally
+            {
+                if (!IsDisposed) Enabled = true;
             }
         }
 
-        private void btnGoLogin_Click(object sender, EventArgs e)
+        private void btnGoLogin_Click(object? sender, EventArgs e)
         {
             this.Close();
         }

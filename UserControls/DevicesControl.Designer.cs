@@ -826,7 +826,6 @@ namespace WinFormsApp2.UserControls
         private PictureBox picdoorlock;
         private PictureBox picphoto3;
         private PictureBox picsmartcurtins;
-        private PictureBox pictureBox1;
         private PictureBox picsmartplug1;
         private PictureBox picbackyard;
     }

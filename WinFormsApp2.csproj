@@ -8,7 +8,7 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 
 		<!-- Exclude standalone projects -->
-		<DefaultItemExcludes>$(DefaultItemExcludes);SecurityReplacement\**;SecuritySource\**;SmartHomeLightingSystem\**;SmartHomeServer\**</DefaultItemExcludes>
+		<DefaultItemExcludes>$(DefaultItemExcludes);Checks\**;SecurityReplacement\**;SecuritySource\**;SmartHomeLightingSystem\**;SmartHomeServer\**</DefaultItemExcludes>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -56,6 +56,7 @@
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.3" />
 		<Using Include="WinFormsApp2.classes" />
+		<InternalsVisibleTo Include="SyncSphere.Checks" />
 	</ItemGroup>
 
 </Project>

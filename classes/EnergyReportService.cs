@@ -666,19 +666,19 @@ namespace WinFormsApp2.classes
                 AppendCsvRow(sb, "Generated At", report.GeneratedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
                 AppendCsvRow(sb, "Period", report.PeriodLabel);
                 AppendCsvRow(sb, "Data Source", "Recorded database readings (includes simulated device usage)");
-                AppendCsvRow(sb, "Total Energy (kWh)", report.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture));
+                AppendCsvRow(sb, "Total Energy (kWh)", report.TotalEnergyKWh.ToString("0.0000####", CultureInfo.InvariantCulture));
                 AppendCsvRow(sb, $"Total Cost ({report.CurrencyCode})", Estimate(report.TotalCost));
                 AppendCsvRow(sb, "CO2 Emissions (kg)", Estimate(report.TotalCo2Kg));
                 AppendCsvRow(sb, $"Projected 30-Day Cost ({report.CurrencyCode})", Estimate(report.ProjectedMonthlyCost));
                 AppendCsvRow(sb, "Peak Demand", report.PeakHourSummary);
-                AppendCsvRow(sb, "Eco Savings (kWh)", report.HasRecordedEcoSavings ? report.EcoSavingsKWh.ToString("0.0000", CultureInfo.InvariantCulture) : "Not recorded");
+                AppendCsvRow(sb, "Eco Savings (kWh)", report.HasRecordedEcoSavings ? report.EcoSavingsKWh.ToString("0.0000####", CultureInfo.InvariantCulture) : "Not recorded");
                 AppendCsvRow(sb, $"Eco Savings ({report.CurrencyCode})", report.HasRecordedEcoSavings ? Estimate(report.EcoSavingsCost) : "Not recorded");
                 sb.AppendLine();
                 if (report.PreviousPeriodEnergyKWh is decimal previous)
-                    AppendCsvRow(sb, "Previous equivalent period (kWh)", previous.ToString("0.0000", CultureInfo.InvariantCulture));
+                    AppendCsvRow(sb, "Previous equivalent period (kWh)", previous.ToString("0.0000####", CultureInfo.InvariantCulture));
                 if (report.SolarReadingTime.HasValue)
                     AppendCsvRow(sb, "Latest solar reading in period (kWh)",
-                        report.SolarGenerationKWh.ToString("0.0000", CultureInfo.InvariantCulture));
+                        report.SolarGenerationKWh.ToString("0.0000####", CultureInfo.InvariantCulture));
                 if (report.HasRecordedEcoSavings)
                     AppendCsvRow(sb, "Estimated avoided CO2 (kg)", Estimate(report.EcoAvoidedCo2Kg));
                 sb.AppendLine("Device,Room,Type,Status,Readings,Total kWh,Avg Daily kWh,Estimated Cost,CO2 (kg),Share %,Peak Hour,Efficiency");
@@ -693,8 +693,8 @@ namespace WinFormsApp2.classes
                         item.DeviceType,
                         status,
                         item.ReadingsCount.ToString(CultureInfo.InvariantCulture),
-                        item.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture),
-                        item.AverageDailyKWh.ToString("0.0000", CultureInfo.InvariantCulture),
+                        item.TotalEnergyKWh.ToString("0.0000####", CultureInfo.InvariantCulture),
+                        item.AverageDailyKWh.ToString("0.0000####", CultureInfo.InvariantCulture),
                         Estimate(item.EstimatedCost),
                         Estimate(item.Co2EmissionsKg),
                         item.SharePercentage.ToString("0.0", CultureInfo.InvariantCulture),
@@ -708,7 +708,7 @@ namespace WinFormsApp2.classes
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     AppendCsvRow(sb, room.RoomName, room.DeviceCount.ToString(CultureInfo.InvariantCulture),
-                        room.TotalEnergyKWh.ToString("0.0000", CultureInfo.InvariantCulture), Estimate(room.EstimatedCost));
+                        room.TotalEnergyKWh.ToString("0.0000####", CultureInfo.InvariantCulture), Estimate(room.EstimatedCost));
                 }
 
                 return sb.ToString();
@@ -733,6 +733,10 @@ namespace WinFormsApp2.classes
         {
             if (string.IsNullOrEmpty(value))
                 return "";
+
+            // Keep user-entered names literal when the export is opened in a spreadsheet.
+            if (value.TrimStart() is ['=' or '+' or '-' or '@', ..])
+                value = "'" + value;
 
             if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
                 return $"\"{value.Replace("\"", "\"\"")}\"";

@@ -16,7 +16,9 @@ namespace WinFormsApp2.UserControls
         private static readonly Color Tile = Color.FromArgb(40, 36, 86);
         private readonly SqlSecurityRepository repository = new();
         private readonly DataGridView historyGrid = new BufferedHistoryGrid();
-        private readonly Panel historyCard = new();
+        private readonly WinFormsApp2.Controls.RoundedPanel historyCard = new();
+        private readonly DataTable history = new();
+        private readonly TextBox search = new();
         private readonly Label historyTitle = new();
         private readonly Button sendAlertButton = new();
         private readonly Button cameraList = new();
@@ -158,12 +160,14 @@ namespace WinFormsApp2.UserControls
             securityLifetime.Dispose();
             alarmPopup?.Dispose();
             cameraMenu?.Dispose();
+            historyGrid.DataSource = null;
+            history.Dispose();
             tips.Dispose();
         }
 
         private void BuildHistory()
         {
-            historyCard.BackColor = zoneLiving.BackColor;
+            historyCard.FillColor = zoneLiving.BackColor;
             historyCard.Bounds = new Rectangle(panel1.Left, panel1.Bottom + 16, panel1.Width, 288);
             historyTitle.Bounds = new Rectangle(16, 12, Math.Max(200, historyCard.Width - 266), 28);
             historyTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -180,7 +184,19 @@ namespace WinFormsApp2.UserControls
             cameraList.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             cameraList.Click += (_, _) => OpenCameraMenu(cameraList, snapshot?.Cameras ?? []);
 
-            historyGrid.Bounds = new Rectangle(16, 50, historyCard.Width - 32, 221);
+            search.Bounds = new Rectangle(16, 50, historyCard.Width - 32, 28);
+            search.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            search.PlaceholderText = "Filter recent events by detail, zone, severity, source, device or type (Esc clears)";
+            search.AccessibleName = "Filter security history";
+            search.TextChanged += (_, _) => FilterHistory();
+            search.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Escape) return;
+                search.Clear();
+                e.SuppressKeyPress = true;
+            };
+            historyGrid.Bounds = new Rectangle(16, 86, historyCard.Width - 32, 185);
+            historyGrid.AutoGenerateColumns = false;
             historyGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             historyGrid.BackgroundColor = zoneLiving.BackColor;
             historyGrid.GridColor = Tile;
@@ -209,7 +225,18 @@ namespace WinFormsApp2.UserControls
             historyGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Type", FillWeight = 85 });
             tips.SetToolTip(sendAlertButton, "Save an alert to the account history. Connected clients use server confirmation.");
             tips.SetToolTip(cameraList, "View and control all your cameras, including cameras without a security zone.");
-            historyCard.Controls.AddRange([historyTitle, sendAlertButton, cameraList, historyGrid]);
+            string[] fields = ["Occurred", "Detail", "Zone", "Severity", "Source", "Device", "EventType"];
+            for (int i = 0; i < fields.Length; i++)
+            {
+                history.Columns.Add(fields[i], i == 0 ? typeof(DateTime) : typeof(string));
+                var column = historyGrid.Columns[i];
+                column.DataPropertyName = fields[i];
+                column.SortMode = DataGridViewColumnSortMode.Automatic;
+                column.MinimumWidth = i == 0 ? 140 : 78;
+            }
+            col1.DefaultCellStyle.Format = "g";
+            historyGrid.DataSource = history.DefaultView;
+            historyCard.Controls.AddRange([search, historyTitle, sendAlertButton, cameraList, historyGrid]);
             Controls.Add(historyCard);
         }
 
@@ -944,6 +971,20 @@ namespace WinFormsApp2.UserControls
                 control.Text = value;
         }
 
+        private void FilterHistory()
+        {
+            string term = string.Concat(search.Text.Trim().Select(c => c switch
+            {
+                '\'' => "''",
+                '[' or ']' or '*' or '%' => $"[{c}]",
+                _ => c.ToString()
+            }));
+            history.DefaultView.RowFilter = term.Length == 0 ? "" : string.Join(" OR ",
+                history.Columns.Cast<DataColumn>().Skip(1).Select(c => $"[{c.ColumnName}] LIKE '%{term}%'"));
+            if (snapshot is { } data)
+                SetText(historyTitle, $"Security events  |  {history.DefaultView.Count} shown of {data.EventCount}");
+        }
+
         private void RenderHistory(SecuritySnapshot? old)
         {
             int count = snapshot?.EventCount ?? 0;
@@ -952,22 +993,25 @@ namespace WinFormsApp2.UserControls
                 "Security event history · No events" : $"Security event history · Showing {snapshot.History.Count} of {count}");
             var records = snapshot?.History ?? [];
             if (old is not null && records.SequenceEqual(old.History))
+            {
+                FilterHistory();
                 return;
-            historyGrid.SuspendLayout();
+            }
+            history.BeginLoadData();
             try
             {
-                historyGrid.Rows.Clear();
+                history.Clear();
                 foreach (var item in records)
                 {
                     string detail = item.Description.Length == 0 ? item.Type : item.Description;
                     bool userAction = item.Type is "AlarmArmed" or "AlarmDisarmed" ||
                         item.Type == "Camera" && item.Description.StartsWith("Camera turned ", StringComparison.Ordinal);
                     string source = item.Simulated ? "Simulated" : item.FromNetwork ? "Network" : userAction ? "User action" : "Unspecified";
-                    int index = historyGrid.Rows.Add(item.Time.ToString("g"), detail, item.Zone, item.Severity, source, item.Device ?? "—", item.Type);
-                    historyGrid.Rows[index].Tag = item.Id;
+                    history.Rows.Add(item.Time, detail, item.Zone, item.Severity, source, item.Device ?? "—", item.Type);
                 }
             }
-            finally { historyGrid.ResumeLayout(); }
+            finally { history.EndLoadData(); }
+            FilterHistory();
         }
 
         private void RenderHealth()

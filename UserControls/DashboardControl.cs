@@ -290,7 +290,7 @@ namespace Smarthome_.net9
         // ==========================================
 
         private void TxtSearchDevices_TextChanged(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             ApplyDeviceSearch();
         }
@@ -945,7 +945,7 @@ namespace Smarthome_.net9
         // ==========================================
 
         private void PnlChart_Paint(
-            object sender,
+            object? sender,
             PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1067,7 +1067,7 @@ namespace Smarthome_.net9
             bool hasReading = climateTemperature.HasValue;
 
             float temperature = hasReading
-                ? (float)climateTemperature.Value
+                ? (float)climateTemperature.GetValueOrDefault()
                 : 0f;
 
             float sweep = hasReading

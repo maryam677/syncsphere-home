@@ -59,10 +59,15 @@ internal static class RoomRepository
         return DatabaseHelper.ExecuteNonQuery(roomId.HasValue
             ? """
               UPDATE dbo.Rooms SET RoomName = @Name, RoomType = @Type
-              WHERE RoomID = @RoomID AND UserID = @UserID;
+              WHERE RoomID = @RoomID AND UserID = @UserID
+                AND NOT EXISTS (SELECT 1 FROM dbo.Rooms WITH (UPDLOCK,HOLDLOCK)
+                    WHERE UserID = @UserID AND RoomName = @Name AND RoomID <> @RoomID);
               """
             : """
-              INSERT dbo.Rooms (RoomName, RoomType, UserID) VALUES (@Name, @Type, @UserID);
+              INSERT dbo.Rooms (RoomName, RoomType, UserID)
+              SELECT @Name, @Type, @UserID WHERE NOT EXISTS (
+                  SELECT 1 FROM dbo.Rooms WITH (UPDLOCK,HOLDLOCK)
+                  WHERE UserID = @UserID AND RoomName = @Name);
               """,
             UserParameter(), new("@RoomID", SqlDbType.Int) { Value = (object?)roomId ?? DBNull.Value },
             new("@Name", SqlDbType.NVarChar, 100) { Value = name },

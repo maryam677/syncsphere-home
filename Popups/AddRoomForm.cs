@@ -45,7 +45,7 @@ public partial class AddRoomForm : Form
             RoomType = cmbRoomType.Text;
             if (!RoomRepository.Save(roomId, RoomName, RoomType))
             {
-                MessageBox.Show(this, "The room is no longer available.", Text);
+                MessageBox.Show(this, "Choose a unique room name and check that the room is still available.", Text);
                 return;
             }
             DialogResult = DialogResult.OK;

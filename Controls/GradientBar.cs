@@ -25,7 +25,7 @@ namespace WinFormsApp2.Controls
         private float markerPosition = 0f;
         private bool picking;
 
-        public event EventHandler ColorPicked;
+        public event EventHandler? ColorPicked;
         internal event EventHandler? ColorPreviewChanged;
         internal event EventHandler? PickCanceled;
 

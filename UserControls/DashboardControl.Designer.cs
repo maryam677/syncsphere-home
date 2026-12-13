@@ -1332,11 +1332,8 @@
         private Panel PanelHeader;
         private Label lblsubtitles;
         private Label lblonn2;
-        private PictureBox picDEVICE;
         private Panel panel2;
-        private Label label5;
         private Label lblClimateRoom;
-        private Label label3;
         private PictureBox picWelcomeHand;
         private Panel Roundpanel;
         private Label lblindoorclimate;
@@ -1351,20 +1348,15 @@
         private PictureBox pichumidity;
         private PictureBox picenergy;
         private Label lblClimateAirQuality;
-        private Button btnmax;
-        private Button btnmin;
         private Panel panel3;
         private PictureBox picQuick;
-        private Label label2;
         private PictureBox picsnow;
         private PictureBox pictureBox3;
         private Label lblonn3;
-        private Label label7;
         private PictureBox piclight;
         private Label lbllight;
         private Label lblonn;
         private Label lblAC;
-        private Label lblquick;
         private Label lblmoree;
         private Label lblmore;
         private Label lbltv;
@@ -1376,9 +1368,7 @@
         private Panel pnlsecurity;
         private PictureBox picsecurity;
         private Label lblsecurity;
-        private PictureBox pictureBox6;
         private PictureBox picmotion;
-        private PictureBox pictureBox4;
         private PictureBox picsecurecmera;
         private Label lblsecure;
         private Label lblcamera;
@@ -1394,12 +1384,6 @@
         private Label lblactive;
       
 
-        private Button button1;
-        private Button button4;
-        private Button button5;
-        private Button button3;
-        private Button btnon2;
-        private Button button7;
         private Label lblDeviceOverview;
         private Label L1;
         private Label lblStatus;

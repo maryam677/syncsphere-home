@@ -17,9 +17,9 @@ namespace WinFormsApp2
 
         private DataTable rulesData = new DataTable();
 
-        private FlowLayoutPanel rulesContainer;
+        private FlowLayoutPanel? rulesContainer;
 
-        private TextBox rulesSearch;
+        private TextBox? rulesSearch;
 
         public auth()
         {
@@ -947,7 +947,7 @@ namespace WinFormsApp2
             {
                 Width = Math.Max(
                     100,
-                    rulesContainer.ClientSize.Width -
+                    (rulesContainer?.ClientSize.Width ?? 0) -
                     SystemInformation.VerticalScrollBarWidth -
                     10
                 ),
@@ -1282,7 +1282,7 @@ namespace WinFormsApp2
         // ==========================================
 
         private void RulesSearch_TextChanged(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             DisplayRules(

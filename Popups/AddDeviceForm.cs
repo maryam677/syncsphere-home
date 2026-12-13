@@ -58,7 +58,7 @@ namespace WinFormsApp2.Popups
                     cmbDeviceType.Text, cmbConnection.Text);
                 if (!DeviceRepository.Save(input, deviceId))
                 {
-                    MessageBox.Show(this, "The device or room is no longer available.", Text,
+                    MessageBox.Show(this, "Check that the room and device are available and the name is unique in this room.", Text,
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }

@@ -91,7 +91,7 @@ internal sealed class EnergyConsumptionSimulator(int userId)
         }
     }
 
-    private async Task<int> RecordIntervalAsync(DateTimeOffset sampleTime, TimeSpan elapsed, CancellationToken token)
+    internal async Task<int> RecordIntervalAsync(DateTimeOffset sampleTime, TimeSpan elapsed, CancellationToken token)
     {
         if (elapsed <= TimeSpan.Zero || UserSession.UserID != userId)
             return 0;
@@ -104,10 +104,16 @@ internal sealed class EnergyConsumptionSimulator(int userId)
             EXEC @Result = sys.sp_getapplock
                 @Resource = @LockName, @LockMode = 'Exclusive', @LockOwner = 'Transaction',
                 @LockTimeout = 0;
-            SELECT @Result;
+            SELECT @Result, COLUMNPROPERTY(OBJECT_ID('dbo.EnergyReadings'), 'EnergyKWh', 'Scale');
             """, connection, transaction);
         command.Parameters.Add("@LockName", SqlDbType.NVarChar, 255).Value = $"SmartHome.EnergySimulator.{userId}";
-        int lockResult = (int)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+        int lockResult, scale;
+        using (var metadata = await command.ExecuteReaderAsync(token).ConfigureAwait(false))
+        {
+            await metadata.ReadAsync(token).ConfigureAwait(false);
+            lockResult = metadata.GetInt32(0);
+            scale = Math.Min(8, metadata.GetInt32(1));
+        }
         if (lockResult == -1)
             return 0; // Another instance is recording this user's interval.
         if (lockResult < 0)
@@ -138,7 +144,7 @@ internal sealed class EnergyConsumptionSimulator(int userId)
                 decimal exact = actualWatts * kwhPerWatt;
                 decimal saved = decimal.Round((normalWatts - actualWatts) * kwhPerWatt, 8);
                 exact += remainders.GetValueOrDefault(deviceId);
-                decimal stored = Math.Max(0, decimal.Round(exact, 4, MidpointRounding.AwayFromZero));
+                decimal stored = Math.Max(0, decimal.Round(exact, scale, MidpointRounding.AwayFromZero));
                 readings.Add(new Reading(deviceId, stored, saved));
                 nextRemainders.Add(deviceId, exact - stored);
             }
@@ -155,7 +161,7 @@ internal sealed class EnergyConsumptionSimulator(int userId)
         command.CommandText = $"""
             INSERT dbo.EnergyReadings (DeviceID, ReadingTime, EnergyKWh{savingsColumn})
             SELECT D.DeviceID, @ReadingTime, Reading.Kwh{savingsValue}
-            FROM OPENJSON(@Readings) WITH (DeviceId int, Kwh decimal(12,4), EcoSavingsKwh decimal(16,8)) Reading
+            FROM OPENJSON(@Readings) WITH (DeviceId int, Kwh decimal(16,8), EcoSavingsKwh decimal(16,8)) Reading
             INNER JOIN dbo.Devices D ON D.DeviceID = Reading.DeviceId
             INNER JOIN dbo.Rooms R ON R.RoomID = D.RoomID
             WHERE R.UserID = @UserID AND D.IsOn = 1 AND D.IsOnline = 1

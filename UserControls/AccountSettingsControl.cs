@@ -82,7 +82,7 @@ namespace WinFormsApp2.UserControls
         }
 
         private async void AccountSettingsControl_Load(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             await LoadAccountSettingsAsync();
         }
@@ -195,7 +195,7 @@ namespace WinFormsApp2.UserControls
             }
         }
 
-        private void SettingsChanged(object sender, EventArgs e)
+        private void SettingsChanged(object? sender, EventArgs e)
         {
             if (isLoading || !settingsLoaded ||
                 !UserSession.IsLoggedIn)
@@ -248,7 +248,7 @@ namespace WinFormsApp2.UserControls
         }
 
         private async void btnEditInformation_Click(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             using (EditProfileForm form = new EditProfileForm())
             {

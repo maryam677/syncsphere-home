@@ -410,7 +410,7 @@ public partial class LightingDashboardUserControl : UserControl
             snapshot.History.AsEnumerable().Reverse().Where(sample => visibleRooms.Contains(sample.RoomId)));
     }
 
-    private Image RoomImage(string roomType) => (roomType.Trim().ToLowerInvariant() switch
+    private Image? RoomImage(string roomType) => (roomType.Trim().ToLowerInvariant() switch
     {
         "bedroom" => templates[1],
         "kitchen" => templates[2],

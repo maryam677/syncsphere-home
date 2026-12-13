@@ -48,7 +48,7 @@ namespace WinFormsApp2.classes
         public event Action<string>? MessageReceived;
         public event Action<string>? LogAdded;
 
-        private TcpClientService() { }
+        internal TcpClientService() { }
 
         public Task ConnectAsync(string ipAddress, int port)
             => ConnectAsync(ipAddress, port, CancellationToken.None);

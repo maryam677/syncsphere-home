@@ -25,7 +25,7 @@ namespace WinFormsApp2.UserControls
 
         [Browsable(false)]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public RoomData Room { get; set; }
+        public RoomData? Room { get; set; }
 
         [Category("SmartHome")]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -54,7 +54,7 @@ namespace WinFormsApp2.UserControls
 
         [Category("SmartHome")]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public Image RoomImage
+        public Image? RoomImage
         {
             get { return picRoom.Image; }
             set { picRoom.Image = value; }

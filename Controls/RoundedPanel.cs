@@ -40,7 +40,9 @@ namespace WinFormsApp2.Controls
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Rectangle rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            float stroke = Math.Clamp(BorderThickness, 0f, Math.Min(Width, Height));
+            float inset = Math.Max(0.5f, stroke / 2f);
+            var rect = new RectangleF(inset, inset, Width - 2 * inset, Height - 2 * inset);
             if (rect.Width <= 0 || rect.Height <= 0) return;
 
             using (GraphicsPath path = RoundedUIHelper.CreatePath(rect, RoundedUIHelper.ScaleRadius(this, BorderRadius)))
@@ -52,9 +54,9 @@ namespace WinFormsApp2.Controls
                 }
 
                 // Border outline
-                if (BorderThickness > 0)
+                if (stroke > 0)
                 {
-                    using (Pen pen = new Pen(ThemeManager.Line(BorderColor), BorderThickness))
+                    using (Pen pen = new Pen(ThemeManager.Line(BorderColor), stroke))
                     {
                         g.DrawPath(pen, path);
                     }

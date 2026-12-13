@@ -389,7 +389,7 @@ namespace WinFormsApp2.Popups
                 );
 
             Control parent =
-                pnlAction1.Parent;
+                pnlAction1.Parent ?? throw new InvalidOperationException("Missing routine actions panel.");
 
             Point actionLocation =
                 pnlAction1.Location;
@@ -563,7 +563,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void BtnEdit_Click(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             if (!UserSession.IsLoggedIn ||

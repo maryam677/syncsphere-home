@@ -120,7 +120,7 @@ namespace WinFormsApp2.Forms
 
             string password = txtPassword.Text;
 
-            if (string.IsNullOrWhiteSpace(email) ||
+            if (email.Length > 150 || string.IsNullOrWhiteSpace(email) ||
                 string.IsNullOrWhiteSpace(password))
             {
                 MessageBox.Show(
@@ -130,7 +130,7 @@ namespace WinFormsApp2.Forms
                 return;
             }
 
-            btnLogin.Enabled = false;
+            btnGoRegister.Enabled = btnLogin.Enabled = false;
             txtPassword.Clear();
             using var loginCancellation = new CancellationTokenSource();
             FormClosingEventHandler cancelLogin = (_, _) => loginCancellation.Cancel();
@@ -138,7 +138,7 @@ namespace WinFormsApp2.Forms
             try
             {
                 using DataTable users =
-                    DatabaseHelper.ExecuteQuery(
+                    await DatabaseHelper.ExecuteQueryAsync(
 
                     @"SELECT
                         UserID,
@@ -148,7 +148,7 @@ namespace WinFormsApp2.Forms
                       FROM dbo.Users
                       WHERE Email = @Email",
 
-                    new SqlParameter("@Email", email)
+                    loginCancellation.Token, new SqlParameter("@Email", SqlDbType.NVarChar, 150) { Value = email }
                 );
 
                 if (users.Rows.Count != 1)
@@ -162,9 +162,12 @@ namespace WinFormsApp2.Forms
 
                 DataRow user = users.Rows[0];
 
-                if (!PasswordHelper.VerifyPassword(
+                string storedHash = user["PasswordHash"].ToString() ?? "";
+                bool valid = await Task.Run(() => PasswordHelper.VerifyPassword(
                     password,
-                    user["PasswordHash"].ToString() ?? ""))
+                    storedHash), loginCancellation.Token);
+                loginCancellation.Token.ThrowIfCancellationRequested();
+                if (!valid)
                 {
                     MessageBox.Show(
                         "Invalid email or password."
@@ -241,7 +244,7 @@ namespace WinFormsApp2.Forms
                 password = string.Empty;
                 FormClosing -= cancelLogin;
                 if (!IsDisposed)
-                    btnLogin.Enabled = true;
+                    btnGoRegister.Enabled = btnLogin.Enabled = true;
             }
         }
 

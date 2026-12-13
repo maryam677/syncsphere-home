@@ -44,13 +44,15 @@ Modern households often manage smart lights, climate devices, entertainment appl
 | Security and notifications | Arm or disarm security, simulate zone events, view alarm history and system health, and review notifications from the bell or Notifications page. |
 | Accounts and networking | Register, sign in, manage account details, and use Network Connection to inspect status, ping the server, or reconnect. The server displays its client list and activity log and can send broadcasts. |
 
-### Technologies Used
+### Project Architecture
 
 | Component | Responsibility |
 | --- | --- |
 | [WinFormsApp2](WinFormsApp2.csproj) | Client GUI. Each process has its own user session and shares one TCP connection across its pages through `NetworkManager` and `TcpClientService`. The client also uses LocalDB directly for login, data access, and local operations. |
 | [SmartHomeServer](SmartHomeServer/SmartHomeServer.csproj) | Server GUI and TCP listener. It manages concurrent connections, authenticates socket sessions, executes supported domain commands against LocalDB, and publishes updates. |
 | [SmartHomeDB](Database/SmartHomeDB_Complete.sql) | Shared SQL Server LocalDB database for accounts, rooms, devices, lighting history, automation, energy, security, and notifications. |
+
+### Technologies Used
 
 [SmartHome.sln](SmartHome.sln) builds both applications. Both target `net9.0-windows` and use C#, Windows Forms, GDI+ custom painting (`Graphics`, `LinearGradientBrush`, `GraphicsPath`), ADO.NET (`Microsoft.Data.SqlClient` 6.1.3 with parameterized SQL and `SqlTransaction` Commit/Rollback), `DataGridView` and `DataSource` data binding, and .NET TCP sockets with newline-delimited UTF-8 JSON. The standalone solution under `SecuritySource/` is separate from the main build, which links selected security classes.
 
@@ -66,13 +68,31 @@ The server asynchronously accepts connections and runs a receive loop per client
 
 #### TCP Networking & Protocol
 
-The server listens on IPv4 and supports multiple clients on one port. Messages are UTF-8 JSON framed by newlines. The protocol includes `WELCOME`, `PING`/`PONG`, `MESSAGE`, `BROADCAST`, `AUTH`, and domain requests such as `DEVICE_CONTROL`, `DEVICE_UPDATE`, `LIGHTING_CONTROL`, `SECURITY_EVENT`, and `SECURITY_ALERT`. The client correlates domain replies by request ID. Send locks serialize writes to each connection, and server broadcast writes can run concurrently across connections. Successful domain changes can send updates to other authenticated connections for the same account. The server console broadcast goes to all connected clients.
+The server listens on IPv4 loopback and supports multiple clients on one port. Messages are UTF-8 JSON framed by newlines. The protocol includes `WELCOME`, `PING`/`PONG`, `MESSAGE`, `BROADCAST`, `AUTH`, and domain requests such as `DEVICE_CONTROL`, `DEVICE_UPDATE`, `LIGHTING_CONTROL`, `SECURITY_EVENT`, and `SECURITY_ALERT`. The client correlates domain replies by request ID. Send locks serialize writes to each connection, and server broadcast writes can run concurrently across connections. Successful domain changes can send updates to other authenticated connections for the same account. The server console broadcast goes to all connected clients.
 
 ### Authentication and authorization
 
 The sign-in form verifies the account against `dbo.Users`. New passwords are stored as salted PBKDF2-SHA256 hashes. After local login the client connects to `127.0.0.1:5000` and sends an `AUTH` request. The server independently verifies the password and binds the database user ID to that TCP connection. Both sides restrict TCP authentication to loopback.
 
 Domain requests require an authenticated connection. Server handlers use the bound user ID to scope database operations and check ownership of the affected resources. The registration account type is profile data. Ping, plain messages, and server-console broadcasts are available at the transport level. A failed server login can leave the user signed in to the local application, so verify the **Authenticated** status when demonstrating networking.
+
+### ADO.NET and database transactions
+
+The client and server use parameterized SqlClient commands and Windows integrated authentication. Repositories scope queries through the signed-in user or the owner of the room. Connections, readers, commands and transactions are disposed after each unit of work.
+
+| Operation | Atomic changes |
+| --- | --- |
+| [Registration](classes/Registration.cs) | A serializable transaction locks the email lookup, rolls back a duplicate and commits the user and default settings together. |
+| [Room power and deletion](classes/RoomRepository.cs) | One connection and transaction cover lighting changes, history and other selected online devices. Deletes recheck dependencies inside the transaction before cleanup. A changed preview requires renewed confirmation. |
+| [Automation](classes/AutomationEngine.cs) | Execution uses a serializable transaction and explicit rollback on failure. The checks exercise the action executor with an injected SQL error. |
+| [Security](classes/SecurityTransitions.cs) | An account lock serializes state changes. The event and eligible notification commit with the state change. Uncommitted work rolls back on disposal. |
+| [Simulation](classes/EnergyConsumptionSimulator.cs) | A transaction-owned SQL application lock and device/time existence checks prevent competing clients from recording the same slot. |
+
+### Data binding and graphics
+
+Open **Security** and scroll to event history. The read-only DataGridView binds to a DataTable through its DefaultView. It refreshes from the account snapshot, sorts timestamps as dates, and searches the loaded events across detail, room, severity, source, device and type. Press Esc to clear the filter. The count distinguishes shown rows from total history.
+
+[RoundedPanel](Controls/RoundedPanel.cs) draws anti-aliased GraphicsPath borders. Buffered custom controls display progress, energy trends and lighting activity. The history grid follows the application theme.
 
 ## Prerequisites
 
@@ -85,31 +105,30 @@ Domain requests require an authenticated connection. Server handlers use the bou
 
 Run database setup, the server, and both clients under the same Windows account. Both executables use Windows integrated authentication with `(localdb)\MSSQLLocalDB` and expect the database name `SmartHomeDB`.
 
-1. Check the LocalDB installation and start its default instance from PowerShell.
+From PowerShell, clone the repository and install with the SQL Server command-line tools on PATH.
 
-   ```powershell
-   sqllocaldb info
-   sqllocaldb start MSSQLLocalDB
-   sqllocaldb info MSSQLLocalDB
-   ```
+```powershell
+git clone https://github.com/maryam677/syncsphere-home.git
+Set-Location syncsphere-home
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Database\Install.ps1
+sqlcmd -S '(localdb)\MSSQLLocalDB' -E -b -d SmartHomeDB -i .\Database\30_VerifyDatabase.sql
+```
 
-   If the instance is missing, run `sqllocaldb create MSSQLLocalDB` and repeat the start command. If instance information fails with a registry error, resolve that LocalDB installation or instance issue before installing the database.
+[Install.ps1](Database/Install.ps1) starts or creates the default instance. For a missing database it runs the UTF-16 [complete script](Database/SmartHomeDB_Complete.sql) with sqlcmd stop-on-error. A fresh installation includes 25 tables and sample records. For an existing database the installer checks core tables and skips installation. It never resets or upgrades an existing database. The verification script targets SmartHomeDB.
 
-2. For a fresh install, connect in SSMS to `(localdb)\MSSQLLocalDB` using **Windows Authentication**, open [SmartHomeDB_Complete.sql](Database/SmartHomeDB_Complete.sql), and execute it from `master`. Alternatively, run this command from the repository root.
+### SQL scripts and database configuration
 
-   ```powershell
-   sqlcmd -S '(localdb)\MSSQLLocalDB' -E -d master -b -i '.\Database\SmartHomeDB_Complete.sql'
-   ```
+Use the complete script only through the installer on a fresh database. The numbered files contain development steps and sample inserts. Running the entire sequence on an existing installation may change data. For an older compatible database, back it up first, select it explicitly with sqlcmd -d or in SSMS and review [33 notification deletion](Database/33_NotificationDeletion.sql), [34 historical savings](Database/34_EcoModeSavings.sql) and [35 lookup indexes](Database/35_AccessIndexes.sql). Each can be rerun. Earlier schemas may need additional changes.
 
-   The complete script creates `SmartHomeDB`, its schema, and sample data. Run it once on an instance without that database. For an existing installation, use the verification step first and preserve its data. The numbered scripts are individual setup, sample-data, and verification files.
+Both executables accept process environment overrides. For a separate demonstration database, run these commands before starting either executable from the same shell.
 
-3. Check the installed tables, foreign keys, and row counts with [30_VerifyDatabase.sql](Database/30_VerifyDatabase.sql) in SSMS or with the command below.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Database\Install.ps1 -Database SyncDemo
+$env:SYNCSPHERE_CLIENT_CONNECTION_STRING = 'Server=(localdb)\MSSQLLocalDB;Database=SyncDemo;Integrated Security=True;Encrypt=False;'
+$env:SYNCSPHERE_SERVER_CONNECTION_STRING = $env:SYNCSPHERE_CLIENT_CONNECTION_STRING
+```
 
-   ```powershell
-   sqlcmd -S '(localdb)\MSSQLLocalDB' -E -d SmartHomeDB -b -i '.\Database\30_VerifyDatabase.sql'
-   ```
-
-4. Create a demo account in the client. The sample account `student@example.com` has a placeholder password hash. On the login screen choose **Create Account**, use a new email and a password of at least eight characters, confirm the password, and accept the terms. Plan to create a room and devices under that account for the demo.
+Choose **Create Account**, enter a new email, choose and confirm a password of at least eight characters and accept the terms. Create a room and online devices for this account. Sample data belongs to another account.
 
 ### Build & Run Instructions
 
@@ -122,7 +141,7 @@ dotnet build SmartHome.sln --no-restore
 
 ### Required IP Address & Port Configuration
 
-- **Server Listen Interface:** `IPAddress.Any` on TCP port `5000` (configurable in the `SmartHomeServer` GUI).
+- **Server Listen Interface:** `IPAddress.Loopback` on TCP port `5000` (configurable in the `SmartHomeServer` GUI).
 - **Client Default Target:** `127.0.0.1` (IPv4 loopback), port `5000` (auto-connected during login and configurable in **Network Connection**).
 - **Loopback Authentication Policy:** Both client and server enforce loopback (`127.0.0.1`) for `AUTH` credential exchange.
 
@@ -164,17 +183,31 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 
 ## Testing results and known limitations
 
-| Check | Observed result |
-| --- | --- |
-| `SmartHome.sln` clean rebuild (Debug) | Passed with 0 errors on .NET 9 (`WinFormsApp2` and `SmartHomeServer`). |
-| `sqllocaldb info MSSQLLocalDB` | LocalDB returned an instance-registry configuration error inside the sandboxed environment; database execution requires running LocalDB on the host machine. |
-| Database installation and interactive GUI checks | Code-audited in this pass; live SQL/GUI walkthrough below lists expected observations to verify on the host machine. |
+On Windows with SDK 9.0.320 and SQL Server 2019 LocalDB, the two projects built successfully. The integration runner passed 51 checks against an isolated installation. Run it in an interactive Windows session with port 49315 free and default Eco factors.
 
-- Device activity, sensor events, and energy readings are simulated. Device controls operate on application state stored in SQL.
-- Existing databases need [33_NotificationDeletion.sql](Database/33_NotificationDeletion.sql). Run it with `SmartHomeDB` selected before deploying the updated client. Fresh installs include it in the complete script. For isolated runs, set `SYNCSPHERE_CLIENT_CONNECTION_STRING` and `SYNCSPHERE_SERVER_CONNECTION_STRING` to the same test database.
-- LocalDB is a runtime dependency even when the TCP server is offline. Local login and supported local features can operate with the server stopped if LocalDB is available.
-- The TCP protocol uses plaintext, with authentication restricted to loopback. The listener binds on all IPv4 interfaces, and basic transport messages and console broadcasts can involve unauthenticated connections.
-- The energy simulator is created per client process. Use a single signed-in instance when showing energy accumulation for an account.
+```powershell
+$db = 'SyncAudit_' + [guid]::NewGuid().ToString('N')
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Database\Install.ps1 -Database $db
+dotnet run --project Checks -- $db
+```
+
+[Checks](Checks/Program.cs) uses an isolated database name beginning with SyncAudit_, creates a unique test account, exercises deletion only on its own test records, and leaves the database for inspection. CSV output stays in the ignored build directory.
+
+| Area | Observed coverage |
+| --- | --- |
+| SQL | Registration and duplicate rejection, room and device CRUD, scoped reads, session reload after clearing pools, room power commit and forced rollback of a lighting automation action |
+| TCP | One server service and two authenticated client services in one process over real loopback sockets, peer power update, restart and reconnect, fragmented and combined messages, malformed JSON recovery |
+| Energy | Two concurrent simulator instances plus a repeated sample, brightness, selective Eco savings, all report periods against one day of data, quoted CSV and a pre-cancelled report |
+| WinForms | Hidden shell navigation, profile and settings entry, simulated alert and unread count, Mark All as Read, history binding, filtering and theme changes, progress drawing and shell shutdown |
+
+Full interactive sign-in, independent GUI processes, scheduled runs over time, every dialog and control, high-DPI visual inspection, mid-operation cancellation and Visual Studio Designer editing remain manual checks. The application simulates hardware. LocalDB is required even when TCP is offline. TCP uses plaintext on localhost. Console broadcasts can reach every local client, so avoid sending private information.
+
+### Troubleshooting
+
+- For instance registry errors, run `sqllocaldb info MSSQLLocalDB` under the Windows account that runs both applications. A restricted sandbox may lack profile access. If the instance is missing, check `sqllocaldb versions` and the LocalDB installation. Preserve existing files and instances.
+- For missing tables, inspect the first sqlcmd error and check both connection overrides. A partial installation needs investigation before reuse. Choose a fresh database name for an independent test.
+- If the server cannot bind, choose a free local port and use the same port in Network Connection. Automatic login attempts 5000. Reauthenticate after restarting the server.
+- For an empty report, power on an online device, stay signed in for at least 30 seconds and include today in the date range.
 
 ## Instructor demonstration
 
@@ -186,7 +219,9 @@ The [project presentation](SyncSphere_SmartHome_Presentation.pptx) identifies si
 6. With one client signed in, open Energy and generate a report for a date range with readings. Show progress and export the completed report to CSV.
 7. Stop the server and observe the client connection status. Start it again and reconnect through **Network Connection** to demonstrate reauthentication.
 
-### Eco Mode simulation
+### Energy and Eco Mode simulation
+
+Every signed-in client samples online, powered devices approximately every 30 seconds. The simulator estimates kWh as modeled watts multiplied by elapsed seconds divided by 3,600,000. It skips long suspensions. Each local time slot is derived from UTC. Only one batch for a device and slot is recorded even when clients overlap. New databases store eight decimal places. Older four-place databases carry rounding residue in the recording process, so very small loads can initially display zero and closing a client may discard a fractional remainder.
 
 Eco Mode works with either existing Energy Readings schema. Current wattage and savings are calculated live. If the database already has the optional Eco savings column, new readings also track historical savings for reports and CSV exports. Databases without that column continue to record actual consumption and report historical savings as not recorded.
 

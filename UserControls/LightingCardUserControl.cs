@@ -78,7 +78,7 @@ namespace WinFormsApp2.UserControls
         // The room that this card controls (set by the dashboard at runtime)
         [Browsable(false)]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
-        public RoomData Room { get; set; }
+        public RoomData? Room { get; set; }
 
         [Category("SmartHome")]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
@@ -107,7 +107,7 @@ namespace WinFormsApp2.UserControls
 
         [Category("SmartHome")]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
-        public Image RoomImage
+        public Image? RoomImage
         {
             get { return picRoom.Image; }
             set { picRoom.Image = value; }

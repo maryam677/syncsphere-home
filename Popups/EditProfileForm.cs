@@ -20,7 +20,7 @@ namespace WinFormsApp2.Popups
             btnChangePicture.Enabled = false;
         }
 
-        private void EditProfileForm_Load(object sender, EventArgs e)
+        private void EditProfileForm_Load(object? sender, EventArgs e)
         {
             LoadUserData();
         }
@@ -71,7 +71,7 @@ namespace WinFormsApp2.Popups
             }
         }
 
-        private void btnsave_Click(object sender, EventArgs e)
+        private void btnsave_Click(object? sender, EventArgs e)
         {
             string fullName = txtFullName.Text.Trim();
             string email = txtEmail.Text.Trim();

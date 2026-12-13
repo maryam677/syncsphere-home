@@ -13,7 +13,7 @@ BEGIN
         ReadingTime DATETIME2 NOT NULL
             DEFAULT SYSDATETIME(),
 
-        EnergyKWh DECIMAL(12,4) NOT NULL,
+        EnergyKWh DECIMAL(16,8) NOT NULL,
 
         CONSTRAINT FK_EnergyReadings_Devices
             FOREIGN KEY (DeviceID)

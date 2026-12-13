@@ -75,7 +75,7 @@ namespace WinFormsApp2.classes
     public static class AppData
     {
         // Raised every time something changes, so the pages can refresh
-        public static event Action DataChanged;
+        public static event Action? DataChanged;
 
         public static List<RoomData> Rooms { get; } = new List<RoomData>
         {
@@ -221,7 +221,7 @@ namespace WinFormsApp2.classes
             {
                 if (File.Exists(SettingsFilePath))
                 {
-                    AppSettings loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFilePath));
+                    AppSettings? loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFilePath));
                     if (loaded != null)
                     {
                         Settings = loaded;

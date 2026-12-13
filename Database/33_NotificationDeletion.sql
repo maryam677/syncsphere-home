@@ -1,4 +1,4 @@
-﻿USE [SmartHomeDB];
+﻿-- Select the intended SyncSphere database in SSMS or specify sqlcmd -d.
 GO
 SET ANSI_NULLS ON;
 GO

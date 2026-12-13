@@ -20,7 +20,7 @@ namespace WinFormsApp2.Popups
         }
 
         private void btnUpdatePassword_Click(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             if (!UserSession.IsLoggedIn)
             {

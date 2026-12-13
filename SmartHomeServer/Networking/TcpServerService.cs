@@ -55,13 +55,13 @@ namespace SmartHomeServer.Networking
 
             try
             {
-                listener = new TcpListener(IPAddress.Any, port);
+                listener = new TcpListener(IPAddress.Loopback, port);
 
                 listener.Start();
 
                 IsRunning = true;
 
-                Log($"Server started on port {port}");
+                Log($"Server started on 127.0.0.1 port {port}");
 
                 acceptTask = AcceptClientsAsync(cts.Token);
 

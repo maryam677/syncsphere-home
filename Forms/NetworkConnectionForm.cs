@@ -27,6 +27,7 @@ namespace WinFormsApp2.Forms
             SyncInitialState();
         }
 
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(txtServerIP), nameof(txtPort), nameof(btnConnect), nameof(btnDisconnect), nameof(lblConnectionStatus), nameof(rtbActivityLog), nameof(txtMessage), nameof(btnSend), nameof(btnPing))]
         private void InitializeCustomUI()
         {
             this.Text = "Network Connection";

@@ -17,14 +17,27 @@ namespace WinFormsApp2.Controls
         public int Value
         {
             get { return value; }
-            set { this.value = Math.Max(0, Math.Min(maximum, value)); Invalidate(); }
+            set
+            {
+                int next = Math.Clamp(value, 0, maximum);
+                if (next == this.value) return;
+                this.value = next;
+                Invalidate();
+            }
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public int Maximum
         {
             get { return maximum; }
-            set { maximum = Math.Max(1, value); Invalidate(); }
+            set
+            {
+                int next = Math.Max(1, value);
+                if (maximum == next) return;
+                maximum = next;
+                this.value = Math.Min(this.value, maximum);
+                Invalidate();
+            }
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
@@ -58,8 +71,8 @@ namespace WinFormsApp2.Controls
                 g.FillPath(brush, path);
             }
 
-            int fillWidth = (int)(track.Width * (value / (float)maximum));
-            if (fillWidth >= Height)
+            int fillWidth = (int)Math.Ceiling(track.Width * (value / (double)maximum));
+            if (fillWidth > 0)
             {
                 Rectangle fill = new Rectangle(0, 0, fillWidth, Height - 1);
                 using (GraphicsPath path = RoundedPanel.GetRoundedRectPath(fill, Height / 2))

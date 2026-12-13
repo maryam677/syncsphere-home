@@ -104,14 +104,18 @@ namespace WinFormsApp2.classes
                     INNER JOIN dbo.Rooms SourceRoom ON SourceRoom.RoomID = D.RoomID
                     INNER JOIN dbo.Rooms Destination ON Destination.RoomID = @RoomID
                     WHERE D.DeviceID = @DeviceID AND SourceRoom.UserID = @UserID
-                                                 AND Destination.UserID = @UserID;
+                                                 AND Destination.UserID = @UserID
+                      AND NOT EXISTS (SELECT 1 FROM dbo.Devices WITH (UPDLOCK,HOLDLOCK)
+                          WHERE RoomID = @RoomID AND DeviceName = @DeviceName AND DeviceID <> @DeviceID);
                     """, [.. parameters, IntParameter("@DeviceID", id)]) == 1;
             }
 
             return DatabaseHelper.ExecuteNonQuery("""
                 INSERT INTO dbo.Devices (RoomID, DeviceName, DeviceType, ConnectionType, IsOn, IsOnline)
                 SELECT RoomID, @DeviceName, @DeviceType, @ConnectionType, 0, 1
-                FROM dbo.Rooms WHERE RoomID = @RoomID AND UserID = @UserID;
+                FROM dbo.Rooms WHERE RoomID = @RoomID AND UserID = @UserID
+                  AND NOT EXISTS (SELECT 1 FROM dbo.Devices WITH (UPDLOCK,HOLDLOCK)
+                      WHERE RoomID = @RoomID AND DeviceName = @DeviceName);
                 """, parameters) == 1;
         }
 

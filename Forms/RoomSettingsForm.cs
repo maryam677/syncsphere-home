@@ -9,7 +9,7 @@ namespace WinFormsApp2.Forms
     // Dialog that lets the user change the settings of one room.
     public partial class RoomSettingsForm : Form
     {
-        private RoomData room;
+        private RoomData? room;
         private Color selectedColor = AppColors.PrimaryPurple;
 
         public RoomSettingsForm()

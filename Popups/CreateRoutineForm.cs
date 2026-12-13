@@ -12,6 +12,7 @@ namespace WinFormsApp2.Popups
     public partial class CreateRoutineForm : Form
     {
         private int? editRoutineID;
+        private int RequiredRoutineId => editRoutineID ?? throw new InvalidOperationException("Select a routine to edit.");
 
         private int? existingActionID;
 
@@ -67,6 +68,7 @@ namespace WinFormsApp2.Popups
         // INITIALIZE FORM
         // ==========================================
 
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(txtDescription), nameof(chkEnabled))]
         private void InitializeRoutineForm()
         {
             StartPosition =
@@ -110,6 +112,7 @@ namespace WinFormsApp2.Popups
         // ADD DESCRIPTION AND ENABLED CONTROLS
         // ==========================================
 
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(txtDescription), nameof(chkEnabled))]
         private void AddExtraControls()
         {
             int top = Math.Max(
@@ -195,7 +198,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void cmbTrigger_SelectedIndexChanged(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             UpdateScheduleControls();
@@ -265,7 +268,7 @@ namespace WinFormsApp2.Popups
 
                         new SqlParameter(
                             "@RoutineID",
-                            editRoutineID.Value
+                            RequiredRoutineId
                         ),
 
                         new SqlParameter(
@@ -298,7 +301,7 @@ namespace WinFormsApp2.Popups
 
                 SelectComboValue(
                     cmbTrigger,
-                    row["TriggerType"].ToString()
+                    row["TriggerType"].ToString() ?? string.Empty
                 );
 
                 LoadExistingAction();
@@ -355,7 +358,7 @@ namespace WinFormsApp2.Popups
 
                     new SqlParameter(
                         "@RoutineID",
-                        editRoutineID.Value
+                        RequiredRoutineId
                     ),
 
                     new SqlParameter(
@@ -411,7 +414,7 @@ namespace WinFormsApp2.Popups
 
                     new SqlParameter(
                         "@RoutineID",
-                        editRoutineID.Value
+                        RequiredRoutineId
                     ),
 
                     new SqlParameter(
@@ -507,7 +510,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void btnSave_Click(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             if (!UserSession.IsLoggedIn)
@@ -766,7 +769,7 @@ namespace WinFormsApp2.Popups
                 command.Parameters.Add(
                     "@RoutineID",
                     SqlDbType.Int
-                ).Value = editRoutineID.Value;
+                ).Value = RequiredRoutineId;
             }
 
             object result =

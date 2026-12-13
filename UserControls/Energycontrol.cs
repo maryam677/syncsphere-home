@@ -27,7 +27,7 @@ namespace SmartHome{
         private bool loadingEnergyData;
         private int overviewVersion;
         private DateTime nextLivePoll;
-        private object[][]? renderedOverview;
+        private object?[][]? renderedOverview;
         private readonly System.Windows.Forms.ToolTip ecoInfo = new();
         private (decimal Normal, decimal Reduced)? liveDemand;
         private readonly Label currentDemand = new()
@@ -320,7 +320,7 @@ namespace SmartHome{
                 .OrderBy(group => group.First().Field<string>("RoomName")))
             {
                 decimal energy = room.Sum(row => row.Field<decimal>("TotalEnergy"));
-                dgvRooms.Rows.Add(room.First().Field<string>("RoomName"), $"{energy:0.00##} kWh",
+                dgvRooms.Rows.Add(room.First().Field<string>("RoomName") ?? "Unnamed", $"{energy:0.00##} kWh",
                     FormatCost(energy, rate, currency), room.Count(row => !row.IsNull("DeviceID")));
             }
 
@@ -762,7 +762,7 @@ namespace SmartHome{
 
         private void btnadd_Click_1(object sender, EventArgs e)
         {
-            main parentForm = (main)this.FindForm();
+            main? parentForm = FindForm() as main;
 
 
             if (parentForm != null)
@@ -1044,7 +1044,7 @@ namespace SmartHome{
 
 
 
-        private void pnlback_Paint(object sender, PaintEventArgs e)
+        private void pnlback_Paint(object? sender, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
 
@@ -1128,7 +1128,7 @@ namespace SmartHome{
         }
 
 
-        private void pnluse_Paint(object sender, PaintEventArgs e)
+        private void pnluse_Paint(object? sender, PaintEventArgs e)
         {
             
         }

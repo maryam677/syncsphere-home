@@ -39,6 +39,7 @@ namespace WinFormsApp2.Popups
         // INITIALIZE FORM
         // ==========================================
 
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(chkEnabled), nameof(txtConditionValue), nameof(dtpTriggerTime))]
         private void InitializeTriggerForm()
         {
             lblCondition.Text = "Trigger Type";
@@ -248,7 +249,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void CmbTriggerType_SelectedIndexChanged(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             if (isLoading)
@@ -619,7 +620,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void BtnSave_Click(
-            object sender,
+            object? sender,
             EventArgs e)
         {
             if (!UserSession.IsLoggedIn)

@@ -61,7 +61,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void cmbTrigger_SelectedIndexChanged(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             UpdateConditionPlaceholder();
         }
@@ -118,7 +118,7 @@ namespace WinFormsApp2.Popups
         // ==========================================
 
         private void btnCreate_Click(
-            object sender, EventArgs e)
+            object? sender, EventArgs e)
         {
             if (!UserSession.IsLoggedIn)
             {
